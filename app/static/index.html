@@ -1,0 +1,2456 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>东东视频下载工具箱</title>
+  <link rel="icon" type="image/png" href="/static/assets/app_icon.png" />
+  <style>
+    :root {
+      --glass-alpha: 0.88;
+      --card-bg: rgba(255, 255, 255, var(--glass-alpha));
+      --card-soft: rgba(248, 250, 255, 0.86);
+      --border: rgba(148, 163, 184, 0.34);
+      --ink: #1e293b;
+      --muted: #5b6780;
+      --accent: #5b7cfa;
+      --accent2: #f472b6;
+      --accent-hover: #4768e8;
+      --success: #16a34a;
+      --danger: #e11d48;
+      --warn: #d97706;
+      --radius: 16px;
+      --shadow: 0 10px 30px rgba(31, 41, 85, 0.10);
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "PingFang SC", "Microsoft YaHei UI", "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
+      color: var(--ink);
+      background: linear-gradient(135deg, #e8f0ff 0%, #fce7f3 50%, #eefaf4 100%);
+      overflow-x: hidden;
+    }
+    /* Anime background layer */
+    #bg-wallpaper {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      background-image: url('/api/theme/current-bg');
+      background-size: cover;
+      background-position: center;
+      background-repeat: no-repeat;
+      transition: opacity 0.25s ease;
+    }
+    #bg-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      background: linear-gradient(180deg, rgba(255,255,255,0.42), rgba(248,250,255,0.68));
+      backdrop-filter: blur(4px);
+      pointer-events: none;
+    }
+    body.solid-mode #bg-wallpaper { opacity: 0; }
+    body.solid-mode #bg-overlay {
+      background: linear-gradient(135deg, #eff4ff 0%, #fff0f6 52%, #edfbf4 100%);
+      backdrop-filter: none;
+    }
+
+    .shell {
+      position: relative;
+      z-index: 2;
+      max-width: 1260px;
+      margin: 0 auto;
+      padding: 16px 18px 56px;
+    }
+
+    /* Glass Header */
+    .topbar {
+      background: var(--card-bg);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid rgba(255,255,255,0.75);
+      border-radius: 20px;
+      box-shadow: var(--shadow);
+      padding: 14px 18px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand-icon {
+      width: 48px;
+      height: 48px;
+      border-radius: 14px;
+      object-fit: cover;
+      box-shadow: 0 4px 12px rgba(91,124,250,0.28);
+      border: 2px solid #fff;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 800;
+      background: linear-gradient(90deg, #3b5bdb, #d63384);
+      -webkit-background-clip: text;
+      color: transparent;
+      letter-spacing: 0.3px;
+    }
+    .brand-sub {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(255,255,255,0.88);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      cursor: default;
+      transition: all 0.15s;
+    }
+    .pill.clickable { cursor: pointer; }
+    .pill.clickable:hover { border-color: var(--accent); color: var(--accent); transform: translateY(-1px); }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #ef4444;
+      box-shadow: 0 0 0 3px rgba(239,68,68,0.18);
+    }
+    .pill.ok { color: #15803d; border-color: rgba(22,163,74,0.35); background: rgba(240,253,244,0.92); }
+    .pill.ok .dot { background: #22c55e; box-shadow: 0 0 0 3px rgba(34,197,94,0.22); }
+
+    .theme-strip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(255,255,255,0.8);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 12px;
+    }
+    .theme-strip input[type="range"] {
+      width: 68px;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    /* Navigation Tabs */
+    .nav-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+    .tabs {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      background: var(--card-bg);
+      backdrop-filter: blur(14px);
+      padding: 6px;
+      border-radius: 16px;
+      border: 1px solid rgba(255,255,255,0.72);
+      box-shadow: 0 4px 14px rgba(31,41,85,0.06);
+    }
+    .tab-btn {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      padding: 9px 18px;
+      border-radius: 12px;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.16s;
+    }
+    .tab-btn:hover { background: rgba(91,124,250,0.1); color: var(--accent); }
+    .tab-btn.active {
+      background: linear-gradient(135deg, #5b7cfa, #a855f7);
+      color: #fff;
+      box-shadow: 0 4px 14px rgba(91,124,250,0.34);
+    }
+    .tab-badge {
+      font-size: 11px;
+      padding: 1px 7px;
+      border-radius: 999px;
+      background: rgba(255,255,255,0.28);
+      color: inherit;
+    }
+
+    .quick-path-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      background: var(--card-bg);
+      backdrop-filter: blur(14px);
+      padding: 7px 12px;
+      border-radius: 14px;
+      border: 1px solid rgba(255,255,255,0.72);
+      font-size: 12px;
+    }
+    .path-text {
+      max-width: 240px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--muted);
+      font-weight: 600;
+    }
+
+    /* Glass Cards & Inputs */
+    .glass-card {
+      background: var(--card-bg);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid rgba(255,255,255,0.76);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: 16px 18px;
+      margin-bottom: 14px;
+    }
+    .hidden { display: none !important; }
+
+    .btn {
+      border: none;
+      border-radius: 11px;
+      padding: 8px 14px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      transition: all 0.14s;
+      background: linear-gradient(135deg, #5b7cfa, #748ffc);
+      color: #fff;
+      box-shadow: 0 3px 10px rgba(91,124,250,0.24);
+      white-space: nowrap;
+    }
+    .btn:hover { transform: translateY(-1px); filter: brightness(1.05); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+    .btn-pink { background: linear-gradient(135deg, #ec4899, #8b5cf6); box-shadow: 0 4px 14px rgba(236,72,153,0.28); }
+    .btn-success { background: linear-gradient(135deg, #16a34a, #10b981); box-shadow: 0 3px 10px rgba(22,163,74,0.22); }
+    .btn-danger { background: linear-gradient(135deg, #e11d48, #f43f5e); box-shadow: 0 3px 10px rgba(225,29,72,0.22); }
+    .btn-warn { background: linear-gradient(135deg, #d97706, #f59e0b); color: #fff; }
+    .btn-soft {
+      background: rgba(255,255,255,0.88);
+      color: var(--ink);
+      border: 1px solid var(--border);
+      box-shadow: none;
+    }
+    .btn-soft:hover { background: #fff; border-color: var(--accent); color: var(--accent); }
+    .btn-sm { padding: 5px 10px; font-size: 12px; border-radius: 9px; }
+    .btn-xs { padding: 3px 8px; font-size: 11px; border-radius: 7px; }
+
+    input[type="text"], input[type="number"], input[type="date"], select, textarea {
+      background: rgba(255,255,255,0.92);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 11px;
+      font-size: 13px;
+      color: var(--ink);
+      outline: none;
+      font-family: inherit;
+    }
+    input:focus, select:focus, textarea:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 3px rgba(91,124,250,0.14);
+    }
+
+    /* Step Guide Banner */
+    .guide-banner {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      background: linear-gradient(90deg, rgba(91,124,250,0.12), rgba(244,114,182,0.12));
+      border: 1px solid rgba(91,124,250,0.24);
+      border-radius: 14px;
+      padding: 10px 14px;
+      margin-bottom: 12px;
+      font-size: 13px;
+    }
+    .guide-steps { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; font-weight: 600; }
+    .guide-steps span b { color: var(--accent); }
+
+    /* Stats Chips */
+    .stats-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    .stat-chip {
+      padding: 6px 12px;
+      border-radius: 12px;
+      background: rgba(255,255,255,0.82);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: all 0.14s;
+    }
+    .stat-chip:hover { border-color: var(--accent); }
+    .stat-chip.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .stat-chip .num { font-size: 14px; }
+
+    /* Toolbar rows */
+    .action-toolbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    .btn-group { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; }
+
+    /* Category Shelf */
+    .cat-shelf {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      padding: 8px 10px;
+      border-radius: 12px;
+      background: rgba(248,250,255,0.75);
+      border: 1px dashed rgba(91,124,250,0.34);
+      margin-bottom: 12px;
+    }
+    .cat-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: #fff;
+      border: 1px solid var(--border);
+      cursor: pointer;
+      transition: all 0.14s;
+    }
+    .cat-chip:hover { border-color: var(--accent); color: var(--accent); }
+    .cat-chip.active { background: #3b5bdb; color: #fff; border-color: #3b5bdb; }
+    .cat-chip .cat-del {
+      font-size: 13px;
+      opacity: 0.65;
+      padding: 0 2px;
+      cursor: pointer;
+    }
+    .cat-chip .cat-del:hover { opacity: 1; color: var(--danger); }
+
+    /* Filter Bar */
+    .filter-bar {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+      margin-bottom: 12px;
+    }
+    .filter-bar input[type="text"] { flex: 1.5; min-width: 210px; }
+    .filter-bar select, .filter-bar input[type="date"] { padding: 7px 9px; font-size: 12px; }
+
+    /* Batch sticky bar */
+    .batch-bar {
+      position: sticky;
+      top: 10px;
+      z-index: 20;
+      background: rgba(255, 255, 255, 0.96);
+      backdrop-filter: blur(12px);
+      border: 2px solid var(--accent);
+      border-radius: 14px;
+      padding: 9px 14px;
+      margin-bottom: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      box-shadow: 0 8px 24px rgba(91,124,250,0.22);
+    }
+
+    /* Cleanup status strip */
+    .cleanup-strip {
+      background: rgba(254, 249, 195, 0.9);
+      border: 1px solid rgba(234, 179, 8, 0.45);
+      border-radius: 12px;
+      padding: 9px 14px;
+      margin-bottom: 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 13px;
+    }
+    .cleanup-strip.paused {
+      background: rgba(254, 226, 226, 0.94);
+      border-color: rgba(239, 68, 68, 0.45);
+    }
+
+    /* Video Card Grid */
+    .triage-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(276px, 1fr));
+      gap: 12px;
+    }
+    .v-card {
+      background: rgba(255,255,255,0.92);
+      border: 2px solid rgba(226,232,240,0.9);
+      border-radius: 14px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      transition: transform 0.14s, border-color 0.14s, box-shadow 0.14s;
+    }
+    .v-card:hover { transform: translateY(-2px); box-shadow: 0 8px 22px rgba(31,41,85,0.10); }
+    .v-card.focused { border-color: #a855f7; box-shadow: 0 0 0 3px rgba(168,85,247,0.22); }
+    .v-card.dec-keep { border-color: rgba(22,163,74,0.55); background: rgba(240,253,244,0.93); }
+    .v-card.dec-delete { border-color: rgba(225,29,72,0.45); background: rgba(255,241,242,0.90); opacity: 0.88; }
+
+    .cover-wrap {
+      position: relative;
+      height: 156px;
+      background: linear-gradient(135deg, #e0e7ff, #fce7f3);
+      overflow: hidden;
+      cursor: pointer;
+    }
+    .cover-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .cover-fallback {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      color: #6366f1;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 12px;
+      text-align: center;
+    }
+    .card-check {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      width: 20px;
+      height: 20px;
+      accent-color: var(--accent);
+      cursor: pointer;
+      z-index: 3;
+    }
+    .dur-badge {
+      position: absolute;
+      bottom: 8px;
+      right: 8px;
+      background: rgba(15,23,42,0.74);
+      color: #fff;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 6px;
+    }
+    .status-ribbon {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: rgba(15,23,42,0.74);
+      color: #fff;
+      max-width: 170px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .status-ribbon.keep { background: rgba(22,163,74,0.92); }
+    .status-ribbon.delete { background: rgba(225,29,72,0.92); }
+    .play-hover {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(15,23,42,0.18);
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    .cover-wrap:hover .play-hover { opacity: 1; }
+    .play-circle {
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      background: rgba(255,255,255,0.94);
+      color: var(--accent);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 18px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+    }
+
+    .v-body {
+      padding: 10px 12px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      flex: 1;
+    }
+    .v-title {
+      font-size: 13px;
+      font-weight: 700;
+      line-height: 1.4;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+      min-height: 36px;
+      cursor: pointer;
+    }
+    .v-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .v-author {
+      font-weight: 700;
+      color: #475569;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 165px;
+    }
+    .v-tags {
+      display: flex;
+      gap: 4px;
+      flex-wrap: wrap;
+      min-height: 18px;
+    }
+    .v-tag {
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 6px;
+      background: #eef2ff;
+      color: #4f46e5;
+    }
+    .v-state-line {
+      display: flex;
+      gap: 5px;
+      flex-wrap: wrap;
+      font-size: 11px;
+    }
+    .mini-badge {
+      padding: 1px 7px;
+      border-radius: 6px;
+      font-weight: 700;
+      background: #f1f5f9;
+      color: #475569;
+    }
+    .mini-badge.ok { background: #dcfce7; color: #15803d; }
+    .mini-badge.bad { background: #ffe4e6; color: #be123c; }
+    .mini-badge.clean { background: #e0f2fe; color: #0369a1; }
+
+    .v-actions {
+      display: flex;
+      gap: 5px;
+      align-items: center;
+      margin-top: auto;
+      padding-top: 6px;
+      border-top: 1px solid rgba(226,232,240,0.8);
+    }
+    .v-actions select {
+      flex: 1;
+      min-width: 0;
+      padding: 5px 6px;
+      font-size: 11px;
+      border-radius: 8px;
+    }
+
+    /* Pagination */
+    .pager {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin: 12px 0 4px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .hotkey-hint {
+      font-size: 12px;
+      color: var(--muted);
+      background: rgba(255,255,255,0.72);
+      padding: 4px 10px;
+      border-radius: 8px;
+    }
+
+    /* Tasks Tab */
+    .task-card {
+      background: rgba(255,255,255,0.92);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 16px;
+      margin-bottom: 10px;
+    }
+    .task-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-bottom: 8px;
+    }
+    .task-title { font-weight: 800; font-size: 14px; word-break: break-all; }
+    .progress-track {
+      height: 8px;
+      border-radius: 999px;
+      background: #e2e8f0;
+      overflow: hidden;
+      margin: 7px 0;
+    }
+    .progress-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #5b7cfa, #ec4899);
+      transition: width 0.25s;
+    }
+    .progress-fill.done { background: linear-gradient(90deg, #16a34a, #22c55e); }
+    .progress-fill.err { background: #e11d48; }
+
+    /* Universal Tab & Settings Grid */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 14px;
+    }
+    .step-card {
+      background: rgba(248,250,255,0.88);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+    }
+    .step-num {
+      display: inline-flex;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: var(--accent);
+      color: #fff;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      font-weight: 800;
+      margin-right: 6px;
+    }
+    label.field-label {
+      display: block;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+      margin-bottom: 5px;
+    }
+    .field-block { margin-bottom: 12px; }
+    .field-block input, .field-block select, .field-block textarea { width: 100%; }
+
+    /* Modals */
+    .modal-bg {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      background: rgba(15, 23, 42, 0.56);
+      backdrop-filter: blur(4px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .modal-bg.open { display: flex; }
+    .modal-card {
+      width: 100%;
+      max-width: 780px;
+      max-height: 90vh;
+      background: #fff;
+      border-radius: 20px;
+      box-shadow: 0 20px 60px rgba(15,23,42,0.3);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .modal-head {
+      padding: 14px 18px;
+      border-bottom: 1px solid #e2e8f0;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+    }
+    .modal-head h3 { margin: 0; font-size: 16px; }
+    .modal-body {
+      padding: 16px 18px;
+      overflow-y: auto;
+      flex: 1;
+    }
+    .modal-foot {
+      padding: 12px 18px;
+      border-top: 1px solid #e2e8f0;
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      flex-wrap: wrap;
+      background: #f8fafc;
+    }
+
+    .preview-player {
+      width: 100%;
+      max-height: 60vh;
+      border-radius: 12px;
+      background: #0f172a;
+    }
+    .note-gallery {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+      gap: 10px;
+    }
+    .note-gallery img {
+      width: 100%;
+      height: 220px;
+      object-fit: cover;
+      border-radius: 10px;
+      border: 1px solid #e2e8f0;
+    }
+
+    /* Toast */
+    #toast-wrap {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      z-index: 90;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-width: 360px;
+    }
+    .toast {
+      background: rgba(15,23,42,0.92);
+      color: #fff;
+      padding: 10px 16px;
+      border-radius: 12px;
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: 0 10px 26px rgba(0,0,0,0.22);
+      animation: fadeUp 0.18s ease;
+    }
+    .toast.err { background: #be123c; }
+    .toast.ok { background: #15803d; }
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    .parse-box {
+      display: flex;
+      gap: 14px;
+      flex-wrap: wrap;
+      align-items: center;
+      margin-top: 14px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+    }
+    .parse-box img {
+      width: 210px;
+      height: 122px;
+      object-fit: cover;
+      border-radius: 12px;
+      background: #e2e8f0;
+    }
+    .item-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 11px;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      margin-bottom: 8px;
+      font-size: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div id="bg-wallpaper"></div>
+  <div id="bg-overlay"></div>
+
+  <div class="shell">
+    <!-- Top Brand & Theme Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <img class="brand-icon" src="/static/assets/app_icon.png" alt="东东图标" />
+        <div>
+          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.1 全离线版</span></h1>
+          <div class="brand-sub">万人点赞收藏快速整理 · 无水印原画下载 · 全网视频抓包一键保存</div>
+        </div>
+      </div>
+
+      <div class="top-actions">
+        <span id="ext-status-pill" class="pill clickable" onclick="switchTab('settings')" title="点击查看浏览器插件安装与连接教程">
+          <span class="dot"></span>
+          <span id="ext-status-text">浏览器插件未连接</span>
+        </span>
+
+        <div class="theme-strip" title="随时切换背景图片或调整卡片透明度">
+          <button class="btn btn-soft btn-xs" onclick="document.getElementById('bg-upload-input').click()">🎨 换背景</button>
+          <input id="bg-upload-input" type="file" accept=".jpg,.jpeg,.png,.webp" class="hidden" onchange="uploadWallpaper(this.files[0])" />
+          <span style="color:var(--muted)">透光</span>
+          <input id="opacity-slider" type="range" min="40" max="96" value="88" oninput="previewOpacity(this.value)" onchange="saveThemePrefs()" />
+          <button id="solid-mode-btn" class="btn btn-soft btn-xs" onclick="toggleSolidMode()">纯色</button>
+          <button class="btn btn-soft btn-xs" onclick="resetWallpaper()" title="恢复默认萌系背景">重置</button>
+        </div>
+
+        <button class="btn btn-soft btn-sm" onclick="openStudyDir()">📚 学习索引</button>
+        <button class="btn btn-soft btn-sm" onclick="openSaveDir()">📂 下载文件夹</button>
+      </div>
+    </header>
+
+    <!-- Navigation & Active Folder Indicator -->
+    <div class="nav-row">
+      <nav class="tabs">
+        <button class="tab-btn active" data-tab="triage" onclick="switchTab('triage')">📱 抖音整理台 <span id="badge-triage" class="tab-badge">0</span></button>
+        <button class="tab-btn" data-tab="download" onclick="switchTab('download')">🌐 全网下载</button>
+        <button class="tab-btn" data-tab="tasks" onclick="switchTab('tasks')">📊 任务进度 <span id="badge-tasks" class="tab-badge">0</span></button>
+        <button class="tab-btn" data-tab="settings" onclick="switchTab('settings')">⚙️ 设置与插件</button>
+      </nav>
+
+      <div class="quick-path-bar">
+        <span>💾 保存位置：</span>
+        <span id="header-save-path" class="path-text" title="">加载中...</span>
+        <button class="btn btn-soft btn-xs" onclick="pickFolderNative()">📁 改路径</button>
+      </div>
+    </div>
+
+    <!-- ==================== TAB 1: DOUYIN TRIAGE WORKBENCH ==================== -->
+    <section id="tab-triage">
+      <div class="glass-card">
+        <div class="guide-banner">
+          <div class="guide-steps">
+            <span><b>①</b> 打开抖音「喜欢/收藏」，点右侧浮窗「一键收集到整理台」</span>
+            <span><b>②</b> 在下方挑出要用的视频（点「有用」选分类 / 不要的标「没用」）</span>
+            <span><b>③</b> 点右侧「🚀 一键开始执行」，下完自动在抖音清理干净！</span>
+          </div>
+          <button class="btn btn-pink" onclick="openExecuteModal()">🚀 一键开始执行</button>
+        </div>
+
+        <div id="cleanup-strip" class="cleanup-strip hidden">
+          <div>
+            <b id="cleanup-strip-title">🧹 自动清理进度：</b>
+            <span id="cleanup-strip-detail">待清理 0 · 已完成 0</span>
+          </div>
+          <div class="btn-group">
+            <button id="btn-pause-cleanup" class="btn btn-soft btn-xs" onclick="pauseCleanup()">⏸ 暂停清理</button>
+            <button id="btn-resume-cleanup" class="btn btn-success btn-xs" onclick="resumeCleanup()">▶ 继续清理</button>
+            <a class="btn btn-soft btn-xs" href="/api/cleanup/history-xlsx">📥 清理备份 Excel</a>
+          </div>
+        </div>
+
+        <!-- Stats summary chips -->
+        <div id="triage-stats" class="stats-row">
+          <div class="stat-chip active" data-dec="all" onclick="setDecisionFilter('all')">全部 <span class="num" id="st-all">0</span></div>
+          <div class="stat-chip" data-dec="pending" onclick="setDecisionFilter('pending')">⏳ 待决定 <span class="num" id="st-pending">0</span></div>
+          <div class="stat-chip" data-dec="keep" onclick="setDecisionFilter('keep')">✅ 有用准备下 <span class="num" id="st-keep">0</span></div>
+          <div class="stat-chip" data-dec="delete" onclick="setDecisionFilter('delete')">🗑 没用准备清理 <span class="num" id="st-delete">0</span></div>
+          <div class="stat-chip" data-dec="downloaded" onclick="setDecisionFilter('downloaded')">💾 已下到本地 <span class="num" id="st-downloaded">0</span></div>
+          <div class="stat-chip" data-dec="dead" onclick="setDecisionFilter('dead')">⚠️ 原作品失效 <span class="num" id="st-dead">0</span></div>
+        </div>
+
+        <!-- Quick Actions -->
+        <div class="action-toolbar">
+          <div class="btn-group">
+            <button class="btn btn-soft btn-sm" onclick="runAutoClassify()">🪄 智能自动分类</button>
+            <button class="btn btn-soft btn-sm" onclick="openRulesModal()">🏷️ 关键词规则</button>
+            <button class="btn btn-soft btn-sm" onclick="exportTriageExcel()">📥 导出 Excel 清单</button>
+            <button class="btn btn-soft btn-sm" onclick="document.getElementById('import-xlsx-input').click()">📤 导入填好的 Excel</button>
+            <input id="import-xlsx-input" type="file" accept=".xlsx,.csv" class="hidden" onchange="importTriageExcel(this.files[0]); this.value='';" />
+          </div>
+          <div class="btn-group">
+            <button class="btn btn-warn btn-sm" onclick="runCleanupTrial()" title="先试清理 3 条 marked 没用作品确认安全">🧪 试跑 3 条清理</button>
+            <button id="btn-clean-dead" class="btn btn-soft btn-sm hidden" onclick="cleanupDeadItems()">🧹 一键清理失效 (<span id="dead-count-badge">0</span>)</button>
+            <button class="btn btn-soft btn-sm" onclick="clearTriageScope('done')">🧹 清理已完成项</button>
+            <button class="btn btn-soft btn-sm" onclick="clearTriageScope('all')">🗑 清空整理台</button>
+          </div>
+        </div>
+
+        <!-- Category Folders Shelf -->
+        <div id="cat-shelf" class="cat-shelf">
+          <span style="font-size:12px;font-weight:700;color:var(--muted);">📁 归档分类：</span>
+          <!-- dynamic chips -->
+        </div>
+
+        <!-- Filter & Sort Row -->
+        <div class="filter-bar">
+          <input id="f-q" type="text" placeholder="🔍 搜索视频标题、#话题标签、作者名或抖音号..." oninput="debouncedLoadTriage()" />
+          <select id="f-source" onchange="reloadTriageFromPage1()">
+            <option value="">全部来源（喜欢/收藏夹）</option>
+          </select>
+          <select id="f-kind" onchange="reloadTriageFromPage1()">
+            <option value="">全部类型</option>
+            <option value="video">🎬 视频</option>
+            <option value="note">🖼️ 图文</option>
+          </select>
+          <select id="f-max-dur" onchange="reloadTriageFromPage1()">
+            <option value="0">时长不限</option>
+            <option value="30">≤ 30秒快看</option>
+            <option value="60">≤ 1分钟</option>
+            <option value="180">≤ 3分钟</option>
+          </select>
+          <input id="f-date-from" type="date" title="发布起始日期" onchange="reloadTriageFromPage1()" />
+          <input id="f-date-to" type="date" title="发布结束日期" onchange="reloadTriageFromPage1()" />
+          <select id="f-sort" onchange="reloadTriageFromPage1()">
+            <option value="recent">默认采集顺序</option>
+            <option value="newest_pub">最新发布优先</option>
+            <option value="oldest_pub">最早发布优先</option>
+            <option value="shortest">最短视频优先</option>
+            <option value="most_liked">最多点赞优先</option>
+          </select>
+        </div>
+
+        <!-- Batch Operations Bar -->
+        <div class="batch-bar">
+          <div class="btn-group">
+            <button class="btn btn-soft btn-xs" onclick="selectPageAll(true)">全选本页</button>
+            <button class="btn btn-soft btn-xs" onclick="selectPageAll(false)">取消勾选</button>
+            <span style="font-size:12px;font-weight:700;color:var(--accent);">已勾 <span id="selected-count">0</span> 个</span>
+          </div>
+          <div class="btn-group">
+            <select id="batch-cat-select" style="padding:5px 8px;font-size:12px;"></select>
+            <button class="btn btn-success btn-xs" onclick="batchMarkSelected('keep', false)">✅ 标有用并归入此分类</button>
+            <button class="btn btn-danger btn-xs" onclick="batchMarkSelected('delete', false)">🗑 标没用(去清理)</button>
+            <button class="btn btn-soft btn-xs" onclick="batchMarkSelected('pending', false)">↩️ 设回待定</button>
+            <button class="btn btn-pink btn-xs" onclick="batchMarkFilteredPrompt()" title="把当前搜出来的所有视频（哪怕跨了好多页）一次标完">⚡ 当前筛选全部应用</button>
+          </div>
+        </div>
+
+        <!-- Top Pager + Hotkeys -->
+        <div class="pager">
+          <span class="hotkey-hint">⌨️ 快捷键：<b>Space</b> 试看 · <b>A</b> 有用 · <b>D</b> 没用 · <b>1~9</b> 秒进前9个分类 · <b>← / →</b> 切换</span>
+          <div class="btn-group">
+            <span id="pager-info">共 0 条</span>
+            <button class="btn btn-soft btn-xs" onclick="turnPage(-1)">◀ 上一页</button>
+            <span id="pager-num">第 1 页</span>
+            <button class="btn btn-soft btn-xs" onclick="turnPage(1)">下一页 ▶</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Cards Grid -->
+      <div id="triage-grid" class="triage-grid"></div>
+
+      <!-- Bottom Pager -->
+      <div class="glass-card pager" style="margin-top:14px;">
+        <span id="pager-info-bottom">共 0 条</span>
+        <div class="btn-group">
+          <button class="btn btn-soft btn-xs" onclick="turnPage(-1)">◀ 上一页</button>
+          <input id="jump-page-input" type="number" min="1" value="1" style="width:68px;padding:4px 7px;text-align:center;" />
+          <button class="btn btn-soft btn-xs" onclick="jumpToPage()">跳转</button>
+          <button class="btn btn-soft btn-xs" onclick="turnPage(1)">下一页 ▶</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: UNIVERSAL WEB DOWNLOADER ==================== -->
+    <section id="tab-download" class="hidden">
+      <div class="glass-card">
+        <div class="guide-banner">
+          <div class="guide-steps">
+            <span>支持 <b>YouTube · B站 · TikTok · 抖音 · 课程/新闻网页视频</b>（自动合成高清最高画质与声音）</span>
+          </div>
+          <span class="pill ok">✨ 安装插件后，任意网页播放器右上角都会自动出现「下载」按钮</span>
+        </div>
+
+        <div class="field-block">
+          <label class="field-label">粘贴视频链接或分享口令（支持一次粘贴多行链接）</label>
+          <textarea id="dl-urls" rows="4" placeholder="例如：&#10;https://www.youtube.com/watch?v=...&#10;https://www.bilibili.com/video/BV...&#10;https://www.douyin.com/video/..."></textarea>
+        </div>
+
+        <div class="filter-bar" style="margin-bottom:0;">
+          <select id="dl-quality">
+            <option value="best">🏆 默认最高画质 (1080P / 4K 原画)</option>
+            <option value="1080">1080p 高清</option>
+            <option value="720">720p 流畅</option>
+            <option value="480">480p 省流</option>
+          </select>
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;margin:0 8px;">
+            <input id="dl-playlist" type="checkbox" style="width:auto;" /> 如果是合集/播放列表，全部一起下
+          </label>
+          <button id="btn-parse" class="btn btn-soft" onclick="parseUrl()">🔍 先解析看看画质</button>
+          <button id="btn-direct-dl" class="btn btn-pink" onclick="startUniversalDownload()">⬇️ 立即开始下载</button>
+        </div>
+
+        <div id="parse-result" class="parse-box hidden">
+          <img id="parse-thumb" src="" alt="封面" />
+          <div style="flex:1;min-width:240px;">
+            <div style="font-weight:800;font-size:15px;margin-bottom:6px;" id="parse-title"></div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">
+              <span class="mini-badge" id="parse-platform"></span>
+              <span class="mini-badge" id="parse-author"></span>
+              <span class="mini-badge" id="parse-dur"></span>
+            </div>
+            <div class="btn-group">
+              <select id="parse-format" style="min-width:210px;"></select>
+              <button class="btn btn-success" onclick="downloadParsedFormat()">✅ 下载所选画质</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: TASKS & PROGRESS ==================== -->
+    <section id="tab-tasks" class="hidden">
+      <div class="glass-card">
+        <div class="action-toolbar" style="margin-bottom:12px;">
+          <div class="btn-group">
+            <h3 style="margin:0;font-size:16px;">📊 下载任务队列与历史</h3>
+          </div>
+          <div class="btn-group">
+            <button class="btn btn-soft btn-sm" onclick="loadTasks()">🔄 刷新</button>
+            <button class="btn btn-soft btn-sm" onclick="openStudyDir()">📚 打开学习索引页</button>
+            <a class="btn btn-soft btn-sm" href="/api/study-index/xlsx">📊 导出已下载 Excel</a>
+            <button class="btn btn-soft btn-sm" onclick="clearTasks(false)">🧹 清空已完成</button>
+            <button class="btn btn-danger btn-sm" onclick="clearTasks(true)">🗑 清空全部记录</button>
+          </div>
+        </div>
+
+        <div id="task-list"></div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 4: SETTINGS & PLUGIN GUIDE ==================== -->
+    <section id="tab-settings" class="hidden">
+      <div class="glass-card">
+        <div class="action-toolbar">
+          <div>
+            <h3 style="margin:0;font-size:16px;">🧩 浏览器伴侣插件（3 步免代码启用）</h3>
+            <div class="brand-sub">用于：自动收集万条抖音点赞/收藏 · 无障碍模拟清理 · 像夸克浏览器一样在任意网页右上角一键下载视频</div>
+          </div>
+          <span id="settings-ext-badge" class="pill"><span class="dot"></span><span id="settings-ext-text">等待连接</span></span>
+        </div>
+
+        <div class="grid-2" style="margin-top:10px;">
+          <div class="step-card">
+            <div><span class="step-num">1</span><b>打开浏览器的扩展管理页</b></div>
+            <p style="font-size:12px;color:var(--muted);margin:8px 0 0;">
+              在 Chrome 或 Edge 浏览器新建标签页，地址栏输入：<br />
+              <b>chrome://extensions</b>（Edge 输入 <b>edge://extensions</b>）并打开右上角 <b>「开发者模式」</b>。
+            </p>
+          </div>
+          <div class="step-card">
+            <div><span class="step-num">2</span><b>加载本软件内置插件文件夹</b></div>
+            <p style="font-size:12px;color:var(--muted);margin:8px 0 6px;">
+              点左上角「加载已解压的扩展程序」，选中下面这个文件夹即可：
+            </p>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <input id="ext-folder-path" type="text" readonly value="browser-extension" style="flex:1;font-size:11px;padding:5px 8px;" />
+              <button class="btn btn-soft btn-xs" onclick="copyExtPath()">📋 复制路径</button>
+            </div>
+          </div>
+        </div>
+        <div class="step-card" style="margin-top:10px;">
+          <div><span class="step-num">3</span><b>更新插件后点一下刷新</b></div>
+          <p style="font-size:12px;color:var(--muted);margin:6px 0 0;">
+            回到扩展页找到 <b>「东东视频下载工具箱」</b>，点击卡片上的 🔄 刷新图标，然后刷新一下抖音或视频网页即可显示右上角按钮，本软件顶部状态灯也会立刻变绿！
+          </p>
+        </div>
+      </div>
+
+      <div class="glass-card">
+        <h3 style="margin:0 0 12px;font-size:16px;">⚙️ 下载路径、清理防风控与网络设置</h3>
+        <div class="grid-2">
+          <div>
+            <div class="field-block">
+              <label class="field-label">视频保存总文件夹（建议选空间充足的 D 盘 / E 盘）</label>
+              <div style="display:flex;gap:8px;">
+                <input id="s-dir" type="text" />
+                <button class="btn btn-soft" onclick="pickFolderNative()">📁 浏览选盘</button>
+              </div>
+            </div>
+            <div class="field-block">
+              <label class="field-label">默认最高画质</label>
+              <select id="s-quality">
+                <option value="best">最佳画质 (原画/1080P/4K)</option>
+                <option value="1080">1080p</option>
+                <option value="720">720p</option>
+              </select>
+            </div>
+            <div class="field-block">
+              <label class="field-label">批量下载并发任务数 (1~5，推荐 2)</label>
+              <input id="s-conc" type="number" min="1" max="5" value="2" />
+            </div>
+          </div>
+
+          <div>
+            <div class="field-block">
+              <label class="field-label">自动清理防风控节奏（清理 7000+ 条喜欢时很重要）</label>
+              <select id="s-clean-pace">
+                <option value="normal">标准稳妥节奏（每条间隔 3~5 秒，遇到提示自动停）</option>
+                <option value="slow">超级保守防风控（每条间隔 5~8 秒，更不易触发验证）</option>
+              </select>
+            </div>
+            <div class="field-block">
+              <label class="field-label">自动清理执行方式</label>
+              <select id="s-clean-mode">
+                <option value="api">静默接口快速模式（推荐 · 后台自动取消收藏/点赞）</option>
+                <option value="tab_click">模拟打开作品页点红心/收藏按钮（极简备份防拦截）</option>
+              </select>
+            </div>
+            <div class="field-block">
+              <label class="field-label">海外网站网络代理（抖音/B站自动直连，国内可完全留空）</label>
+              <input id="s-proxy" type="text" placeholder="留空自动检测本机代理，例如 http://127.0.0.1:7897" />
+              <div id="s-autoproxy-hint" style="font-size:11px;color:var(--muted);margin-top:4px;"></div>
+            </div>
+          </div>
+        </div>
+
+        <details style="margin:6px 0 14px;background:rgba(248,250,255,0.8);border-radius:12px;padding:10px 12px;border:1px solid var(--border);">
+          <summary style="font-size:12px;font-weight:700;cursor:pointer;color:var(--muted);">🔧 高级账号辅助（仅 B站 4K 或特殊限流站点需要时手工粘贴登录凭证）</summary>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
+            <select id="cookie-plat" style="width:160px;">
+              <option value="bilibili">哔哩哔哩</option>
+              <option value="youtube">YouTube</option>
+              <option value="tiktok">TikTok</option>
+              <option value="douyin">抖音</option>
+            </select>
+            <textarea id="cookie-txt" rows="2" style="flex:1;min-width:220px;" placeholder="如非必要无需填写；安装上方插件后通常会自动同步..."></textarea>
+            <button class="btn btn-soft btn-sm" onclick="saveManualCookie()">保存凭证</button>
+          </div>
+          <div id="cookie-list" style="font-size:11px;color:var(--muted);margin-top:6px;"></div>
+        </details>
+
+        <button class="btn btn-pink" onclick="saveSettings()">💾 保存全部设置</button>
+      </div>
+
+      <div class="glass-card" style="opacity:0.88;">
+        <h4 style="margin:0 0 6px;">✨ 敬请期待：下一阶段扩展模块</h4>
+        <div style="font-size:13px;color:var(--muted);">
+          后续将在此处上线 <b>「关注博主批量整理」</b>（给关注列表打标签分类、一键取消关注长时间未更新或不常看的博主），敬请期待！
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ==================== MODALS ==================== -->
+  <!-- Inline Video / Image-Note Preview Modal -->
+  <div id="preview-modal" class="modal-bg" onclick="if(event.target===this) closePreviewModal()">
+    <div class="modal-card" style="max-width:820px;">
+      <div class="modal-head">
+        <h3 id="pv-title">作品快速预览</h3>
+        <button class="btn btn-soft btn-xs" onclick="closePreviewModal()">关闭 (Esc)</button>
+      </div>
+      <div class="modal-body">
+        <div id="pv-media-box" style="margin-bottom:12px;"></div>
+        <div id="pv-meta" style="font-size:12px;color:var(--muted);display:flex;gap:12px;flex-wrap:wrap;"></div>
+      </div>
+      <div class="modal-foot" style="justify-content:space-between;">
+        <a id="pv-ext-link" href="#" target="_blank" class="btn btn-soft btn-sm" style="text-decoration:none;">🌐 打开原抖音页</a>
+        <div class="btn-group">
+          <select id="pv-cat-select" style="padding:6px 9px;font-size:12px;"></select>
+          <button class="btn btn-success btn-sm" onclick="markPreviewItem('keep')">✅ 有用并存入分类 (A)</button>
+          <button class="btn btn-danger btn-sm" onclick="markPreviewItem('delete')">🗑 没用去清理 (D)</button>
+          <button class="btn btn-soft btn-sm" onclick="stepPreview(1)">▶ 下一个 (→)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Execute Summary Confirmation Modal -->
+  <div id="execute-modal" class="modal-bg" onclick="if(event.target===this) closeModal('execute-modal')">
+    <div class="modal-card" style="max-width:600px;">
+      <div class="modal-head">
+        <h3>🚀 一键执行确认清单</h3>
+        <button class="btn btn-soft btn-xs" onclick="closeModal('execute-modal')">取消</button>
+      </div>
+      <div class="modal-body">
+        <div id="exec-summary-box" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:12px;font-size:13px;margin-bottom:14px;"></div>
+
+        <div class="field-block">
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;cursor:pointer;">
+            <input id="ex-dl-keep" type="checkbox" checked style="width:auto;" />
+            📥 下载全部标记「有用」的视频（自动按分类文件夹 + 博主ID归档）
+          </label>
+        </div>
+        <div class="field-block" style="padding-left:22px;">
+          <label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;">
+            <input id="ex-keep-uncollect" type="checkbox" checked style="width:auto;" />
+            下载验证完整后，自动取消该视频的「收藏」（防重复堆积）
+          </label>
+          <label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;margin-top:6px;">
+            <input id="ex-keep-unlike" type="checkbox" checked style="width:auto;" />
+            下载验证完整后，自动取消该视频的「点赞」
+          </label>
+        </div>
+
+        <div class="field-block">
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;cursor:pointer;">
+            <input id="ex-clean-del" type="checkbox" checked style="width:auto;" />
+            🧹 直接清理标记「没用」的作品（不下载，直接取消喜欢/收藏）
+          </label>
+        </div>
+        <div class="field-block">
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;cursor:pointer;">
+            <input id="ex-clean-dead" type="checkbox" checked style="width:auto;" />
+            ⚠️ 同时清理已失效/被原博主删除的作品
+          </label>
+        </div>
+
+        <div class="grid-2" style="gap:10px;margin-top:10px;">
+          <div>
+            <label class="field-label">下载清晰度</label>
+            <select id="ex-quality" style="width:100%;">
+              <option value="best">🏆 最高原画清晰度</option>
+              <option value="1080">1080p</option>
+              <option value="720">720p</option>
+            </select>
+          </div>
+          <div>
+            <label class="field-label">安全试点数量限制</label>
+            <select id="ex-limit" style="width:100%;">
+              <option value="0">不限制（全部执行完毕）</option>
+              <option value="20">先只执行前 20 条试点看看效果</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-soft" onclick="closeModal('execute-modal')">再检查一下</button>
+        <button class="btn btn-pink" onclick="confirmExecuteTriage()">✅ 确认开始执行</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Auto-Classify Keyword Rules Modal -->
+  <div id="rules-modal" class="modal-bg" onclick="if(event.target===this) closeModal('rules-modal')">
+    <div class="modal-card" style="max-width:650px;">
+      <div class="modal-head">
+        <h3>🏷️ 智能关键词自动预分类规则</h3>
+        <button class="btn btn-soft btn-xs" onclick="closeModal('rules-modal')">关闭</button>
+      </div>
+      <div class="modal-body">
+        <p style="font-size:12px;color:var(--muted);margin-top:0;">
+          标题、话题标签或作者名命中任意关键词时，自动帮您标为「有用并分进对应文件夹」或直接标成「没用」。多个关键词用竖线 <b>|</b> 或逗号隔开。
+        </p>
+        <div class="filter-bar">
+          <input id="rule-kw" type="text" placeholder="关键词，例如：摄影|剪辑|调色" style="flex:2;" />
+          <select id="rule-act" style="width:130px;">
+            <option value="keep">标有用并分类</option>
+            <option value="delete">标没用去清理</option>
+          </select>
+          <input id="rule-cat" type="text" placeholder="目标分类名，如：剪辑教程" style="flex:1.2;" />
+          <button class="btn btn-sm" onclick="addRule()">+ 添加规则</button>
+        </div>
+        <div id="rules-list" style="margin-top:10px;"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn btn-soft" onclick="runAutoClassify(true)">覆盖重跑所有条目</button>
+        <button class="btn btn-pink" onclick="runAutoClassify(false); closeModal('rules-modal')">只对「待决定」执行分类</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Batch Task Detail Modal -->
+  <div id="detail-modal" class="modal-bg" onclick="if(event.target===this) closeModal('detail-modal')">
+    <div class="modal-card" style="max-width:860px;">
+      <div class="modal-head">
+        <h3 id="dm-title">任务明细</h3>
+        <button class="btn btn-soft btn-xs" onclick="closeModal('detail-modal')">关闭</button>
+      </div>
+      <div class="modal-body">
+        <div id="dm-summary" class="btn-group" style="margin-bottom:10px;"></div>
+        <div class="btn-group" style="margin-bottom:12px;">
+          <button class="btn btn-soft btn-xs" onclick="filterDetailStatus('')">全部</button>
+          <button class="btn btn-soft btn-xs" onclick="filterDetailStatus('completed')">成功</button>
+          <button class="btn btn-soft btn-xs" onclick="filterDetailStatus('skipped')">跳过</button>
+          <button class="btn btn-soft btn-xs" onclick="filterDetailStatus('failed')">失败</button>
+          <button class="btn btn-pink btn-xs" onclick="retryDetailFailed()">🔄 一键重试可恢复失败项</button>
+          <a id="dm-report-link" class="btn btn-soft btn-xs" href="#" target="_blank" style="text-decoration:none;">📥 导出失败报告</a>
+        </div>
+        <div id="dm-items"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-wrap"></div>
+
+  <script>
+    // ---------- Shared Helpers ----------
+    const $ = (id) => document.getElementById(id);
+
+    function esc(s) {
+      return String(s == null ? '' : s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function toast(msg, type = 'normal') {
+      const wrap = $('toast-wrap');
+      const el = document.createElement('div');
+      el.className = 'toast' + (type === 'err' ? ' err' : type === 'ok' ? ' ok' : '');
+      el.textContent = msg;
+      wrap.appendChild(el);
+      setTimeout(() => { el.remove(); }, 3400);
+    }
+
+    function fmtDur(sec) {
+      const n = parseInt(sec || 0, 10);
+      if (!n || n <= 0) return '';
+      const m = Math.floor(n / 60);
+      const s = n % 60;
+      return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
+
+    function fmtCount(num) {
+      const n = Number(num || 0);
+      if (n >= 10000) return (n / 10000).toFixed(1) + 'w';
+      return String(n);
+    }
+
+    async function api(url, opts = {}) {
+      const res = await fetch(url, opts);
+      if (!res.ok) {
+        let msg = `请求失败 (${res.status})`;
+        try {
+          const j = await res.json();
+          if (j.detail) msg = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail);
+        } catch (_) {}
+        throw new Error(msg);
+      }
+      const ctype = res.headers.get('content-type') || '';
+      if (ctype.includes('application/json')) return res.json();
+      return res;
+    }
+
+    function openModal(id) { $(id).classList.add('open'); }
+    function closeModal(id) { $(id).classList.remove('open'); }
+
+    // ---------- App State ----------
+    let currentTab = 'triage';
+    let appSettings = {};
+    let triageState = {
+      items: [],
+      total: 0,
+      page: 1,
+      page_size: 48,
+      stats: { all: 0, pending: 0, keep: 0, delete: 0, downloaded: 0, cleaned: 0, dead: 0 },
+      categories: [],
+      category_counts: {},
+      sources: [],
+      filterDecision: 'all',
+      filterCategory: '',
+      selectedIds: new Set(),
+      focusedIndex: -1,
+    };
+    let previewCurrentId = null;
+    let detailTaskId = null;
+    let detailFilterStatus = '';
+    let searchTimer = null;
+
+    // ---------- Tab Navigation & Health ----------
+    function switchTab(tab) {
+      currentTab = tab;
+      document.querySelectorAll('.tab-btn').forEach((b) => {
+        b.classList.toggle('active', b.dataset.tab === tab);
+      });
+      ['triage', 'download', 'tasks', 'settings'].forEach((t) => {
+        $('tab-' + t).classList.toggle('hidden', t !== tab);
+      });
+      if (tab === 'triage') { loadTriageItems(); loadCleanupStatus(); }
+      if (tab === 'tasks') loadTasks();
+      if (tab === 'settings') { loadSettings(); loadCookies(); }
+    }
+
+    async function refreshHealth() {
+      try {
+        const h = await api('/api/health');
+        const extOk = Boolean(h.extension_connected);
+        const pill = $('ext-status-pill');
+        pill.classList.toggle('ok', extOk);
+        $('ext-status-text').textContent = extOk ? '浏览器插件已连接' : '插件未连接 · 点此看安装教程';
+
+        const sBadge = $('settings-ext-badge');
+        if (sBadge) {
+          sBadge.classList.toggle('ok', extOk);
+          $('settings-ext-text').textContent = extOk ? '已检测到浏览器插件在线' : '未检测到插件心跳，请按下方3步启用';
+        }
+        if (h.download_dir) {
+          $('header-save-path').textContent = h.download_dir;
+          $('header-save-path').title = h.download_dir;
+        }
+        if (h.extension_dir && $('ext-folder-path')) {
+          $('ext-folder-path').value = h.extension_dir;
+        }
+      } catch (_) {}
+    }
+
+    // ---------- Theme Customization ----------
+    function applyThemeFromSettings(s) {
+      const alpha = Math.max(0.35, Math.min(0.98, Number(s.theme_bg_opacity || 0.88)));
+      document.documentElement.style.setProperty('--glass-alpha', alpha.toFixed(2));
+      $('opacity-slider').value = Math.round(alpha * 100);
+      const isSolid = s.theme_bg_mode === 'solid';
+      document.body.classList.toggle('solid-mode', isSolid);
+      $('solid-mode-btn').textContent = isSolid ? '图片背景' : '纯色';
+    }
+
+    function previewOpacity(val) {
+      const alpha = Math.max(0.35, Math.min(0.98, Number(val) / 100));
+      document.documentElement.style.setProperty('--glass-alpha', alpha.toFixed(2));
+    }
+
+    async function saveThemePrefs() {
+      try {
+        const cur = await api('/api/settings');
+        cur.theme_bg_opacity = Number($('opacity-slider').value) / 100;
+        cur.theme_bg_mode = document.body.classList.contains('solid-mode') ? 'solid' : (cur.theme_bg_mode === 'custom' ? 'custom' : 'anime');
+        await api('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cur) });
+        toast('背景透明设置已保存', 'ok');
+      } catch (e) { toast(e.message, 'err'); }
+    }
+
+    async function toggleSolidMode() {
+      const solid = !document.body.classList.contains('solid-mode');
+      document.body.classList.toggle('solid-mode', solid);
+      $('solid-mode-btn').textContent = solid ? '图片背景' : '纯色';
+      try {
+        const cur = await api('/api/settings');
+        cur.theme_bg_mode = solid ? 'solid' : 'anime';
+        await api('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cur) });
+      } catch (_) {}
+    }
+
+    async function uploadWallpaper(file) {
+      if (!file) return;
+      const fd = new FormData();
+      fd.append('file', file);
+      try {
+        const res = await api('/api/theme/wallpaper', { method: 'POST', body: fd });
+        document.body.classList.remove('solid-mode');
+        $('bg-wallpaper').style.backgroundImage = `url('${res.url}')`;
+        toast('自定义二次元壁纸更换成功！', 'ok');
+      } catch (e) { toast(e.message, 'err'); }
+    }
+
+    async function resetWallpaper() {
+      try {
+        const res = await api('/api/theme/wallpaper', { method: 'DELETE' });
+        document.body.classList.remove('solid-mode');
+        $('bg-wallpaper').style.backgroundImage = `url('${res.url}')`;
+        $('solid-mode-btn').textContent = '纯色';
+        toast('已恢复默认二次元看板娘背景', 'ok');
+      } catch (e) { toast(e.message, 'err'); }
+    }
+
+    async function pickFolderNative() {
+      try {
+        const res = await api('/api/pick-folder', { method: 'POST' });
+        if (res.status === 'ok' && res.path) {
+          $('header-save-path').textContent = res.path;
+          $('header-save-path').title = res.path;
+          if ($('s-dir')) $('s-dir').value = res.path;
+          toast('已切换到新保存目录：' + res.path, 'ok');
+        }
+      } catch (e) {
+        toast(e.message + ' · 已跳转到设置页手工修改', 'err');
+        switchTab('settings');
+      }
+    }
+
+    async function openSaveDir(path = '') {
+      try {
+        const res = await api('/api/open-folder', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: path || null }),
+        });
+        toast('目录路径：' + res.path);
+      } catch (e) { toast(e.message, 'err'); }
+    }
+
+    async function openStudyDir() {
+      try {
+        const res = await api('/api/study-index/open', { method: 'POST' });
+        toast('学习索引已生成并打开：' + res.path, 'ok');
+      } catch (e) { toast(e.message, 'err'); }
+    }
+
+    // ---------- TAB 1: DOUYIN TRIAGE ----------
+    function debouncedLoadTriage() {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => { reloadTriageFromPage1(); }, 250);
+    }
+
+    function reloadTriageFromPage1() {
+      triageState.page = 1;
+      loadTriageItems();
+    }
+
+    function setDecisionFilter(dec) {
+      triageState.filterDecision = dec;
+      document.querySelectorAll('#triage-stats .stat-chip').forEach((el) => {
+        el.classList.toggle('active', el.dataset.dec === dec);
+      });
+      reloadTriageFromPage1();
+    }
+
+    function setCategoryFilter(cat) {
+      triageState.filterCategory = cat;
+      reloadTriageFromPage1();
+    }
+
+    function _triageFilterParams() {
+      const dec = triageState.filterDecision;
+      let apiDec = 'all';
+      let dlStatus = '';
+      if (dec === 'downloaded') dlStatus = 'downloaded';
+      else if (dec === 'dead') dlStatus = 'deleted_or_private';
+      else apiDec = dec || 'all';
+
+      return {
+        q: $('f-q').value.trim(),
+        decision: apiDec,
+        category: triageState.filterCategory || '',
+        source_name: $('f-source').value,
+        kind: $('f-kind').value,
+        download_status: dlStatus,
+        max_duration: Number($('f-max-dur').value || 0),
+        date_from: $('f-date-from').value,
+        date_to: $('f-date-to').value,
+        sort: $('f-sort').value,
+      };
+    }
+
+    async function loadTriageItems() {
+      const fp = _triageFilterParams();
+      const qs = new URLSearchParams({
+        q: fp.q,
+        decision: fp.decision,
+        category: fp.category,
+        source_name: fp.source_name,
+        kind: fp.kind,
+        download_status: fp.download_status,
+        max_duration: String(fp.max_duration),
+        date_from: fp.date_from,
+        date_to: fp.date_to,
+        sort: fp.sort,
+        page: String(triageState.page),
+        page_size: String(triageState.page_size),
+      });
+      try {
+        const data = await api('/api/triage/items?' + qs.toString());
+        triageState.items = data.items || [];
+        triageState.total = data.total || 0;
+        triageState.page = data.page || 1;
+        triageState.stats = data.stats || triageState.stats;
+        triageState.categories = data.categories || [];
+        triageState.category_counts = data.category_counts || {};
+        triageState.sources = data.sources || [];
+
+        renderTriageHeaderStats();
+        renderCategoryShelf();
+        renderSourceDropdown();
+        renderTriageGrid();
+        renderPagers();
+      } catch (e) {
+        toast('读取整理台失败：' + e.message, 'err');
+      }
+    }
+
+    function renderTriageHeaderStats() {
+      const st = triageState.stats;
+      $('st-all').textContent = st.all || 0;
+      $('st-pending').textContent = st.pending || 0;
+      $('st-keep').textContent = st.keep || 0;
+      $('st-delete').textContent = st.delete || 0;
+      $('st-downloaded').textContent = st.downloaded || 0;
+      $('st-dead').textContent = st.dead || 0;
+      $('badge-triage').textContent = st.pending > 0 ? st.pending : (st.all || 0);
+
+      const deadBtn = $('btn-clean-dead');
+      if ((st.dead || 0) > 0) {
+        deadBtn.classList.remove('hidden');
+        $('dead-count-badge').textContent = st.dead;
+      } else {
+        deadBtn.classList.add('hidden');
+      }
+    }
+
+    function renderCategoryShelf() {
+      const shelf = $('cat-shelf');
+      const curCat = triageState.filterCategory;
+      const counts = triageState.category_counts || {};
+      let html = `<span style="font-size:12px;font-weight:700;color:var(--muted);">📁 归档分类：</span>`;
+      html += `<span class="cat-chip ${curCat === '' ? 'active' : ''}" onclick="setCategoryFilter('')">全部分类</span>`;
+      html += `<span class="cat-chip ${curCat === '__unset__' ? 'active' : ''}" onclick="setCategoryFilter('__unset__')">未分文件夹 (${counts['未分类'] || 0})</span>`;
+      triageState.categories.forEach((c) => {
+        const cnt = counts[c] || 0;
+        const activeCls = curCat === c ? 'active' : '';
+        html += `<span class="cat-chip ${activeCls}" data-cat="${esc(c)}" onclick="setCategoryFilter(this.dataset.cat)">${esc(c)} (${cnt}) <span class="cat-del" title="删除此分类" onclick="event.stopPropagation(); deleteCategory(this.parentElement.dataset.cat)">×</span></span>`;
+      });
+      html += `<button class="btn btn-soft btn-xs" onclick="createCategoryPrompt()">+ 新建分类</button>`;
+      shelf.innerHTML = html;
+
+      // Sync batch & preview category selectors
+      const opts = triageState.categories.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
+      const prevBatch = $('batch-cat-select').value;
+      $('batch-cat-select').innerHTML = opts || `<option value="整理归档">整理归档</option>`;
+      if (prevBatch && triageState.categories.includes(prevBatch)) $('batch-cat-select').value = prevBatch;
+      $('pv-cat-select').innerHTML = $('batch-cat-select').innerHTML;
+    }
+
+    function renderSourceDropdown() {
+      const sel = $('f-source');
+      const old = sel.value;
+      let html = `<option value="">全部来源（喜欢/收藏夹）</option>`;
+      triageState.sources.forEach((s) => {
+        html += `<option value="${esc(s)}">${esc(s)}</option>`;
+      });
+      sel.innerHTML = html;
+      if (old && triageState.sources.includes(old)) sel.value = old;
+    }
+
+    function renderPagers() {
+      const maxPage = Math.max(1, Math.ceil((triageState.total || 0) / triageState.page_size));
+      const info = `本条件共 ${triageState.total} 条（第 ${triageState.page} / ${maxPage} 页）`;
+      $('pager-info').textContent = info;
+      $('pager-info-bottom').textContent = info;
+      $('pager-num').textContent = `第 ${triageState.page} / ${maxPage} 页`;
+      $('jump-page-input').value = String(triageState.page);
+      $('selected-count').textContent = String(triageState.selectedIds.size);
+    }
+
+    function turnPage(delta) {
+      const maxPage = Math.max(1, Math.ceil((triageState.total || 0) / triageState.page_size));
+      const next = Math.max(1, Math.min(maxPage, triageState.page + delta));
+      if (next !== triageState.page) {
+        triageState.page = next;
+        triageState.focusedIndex = -1;
+        loadTriageItems();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    }
+
+    function jumpToPage() {
+      const maxPage = Math.max(1, Math.ceil((triageState.total || 0) / triageState.page_size));
+      const v = Math.max(1, Math.min(maxPage, parseInt($('jump-page-input').value || '1', 10)));
+      triageState.page = v;
+      triageState.focusedIndex = -1;
+      loadTriageItems();
+    }
+
+    function renderTriageGrid() {
+      const grid = $('triage-grid');
+      if (!triageState.items.length) {
+        grid.innerHTML = `<div class="glass-card" style="grid-column:1/-1;text-align:center;padding:38px 20px;">
+          <div style="font-size:32px;margin-bottom:8px;">🌸</div>
+          <div style="font-weight:800;font-size:15px;margin-bottom:6px;">整理台里还没有符合条件的视频</div>
+          <div style="font-size:13px;color:var(--muted);">打开抖音网页的「喜欢」或「收藏夹」，点页面右侧东东浮窗上的 <b>「一键全量收集到整理台」</b> 就会实时出现在这里啦！</div>
+        </div>`;
+        return;
+      }
+
+      const catOptsBase = ['<option value="">选归档分类...</option>'].concat(
+        triageState.categories.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`)
+      ).join('');
+
+      grid.innerHTML = triageState.items.map((it, idx) => {
+        const checked = triageState.selectedIds.has(it.id) ? 'checked' : '';
+        const focusedCls = idx === triageState.focusedIndex ? 'focused' : '';
+        const decCls = it.decision === 'keep' ? 'dec-keep' : (it.decision === 'delete' ? 'dec-delete' : '');
+        const decLabel = it.decision === 'keep'
+          ? `✅ 有用${it.category ? '·' + it.category : ''}`
+          : (it.decision === 'delete' ? '🗑 没用准备清理' : '⏳ 待决定');
+
+        const coverSrc = it.cover_url ? `/api/triage/cover?url=${encodeURIComponent(it.cover_url)}` : '';
+        const durStr = it.kind === 'note' ? '🖼️ 图文' : (fmtDur(it.duration) || '🎬 视频');
+        const tagsArr = String(it.tags || '').split(/\s+/).filter(Boolean).slice(0, 3);
+        const pubDate = it.create_time ? new Date(it.create_time * 1000).toLocaleDateString('zh-CN') : '';
+
+        let statusBadges = '';
+        if (it.download_status === 'downloaded') statusBadges += `<span class="mini-badge ok">💾 已下到本地</span>`;
+        else if (it.download_status === 'queued') statusBadges += `<span class="mini-badge">⏳ 排队下载</span>`;
+        else if (it.download_status === 'deleted_or_private') statusBadges += `<span class="mini-badge bad">⚠️ 原作品已失效</span>`;
+        else if (it.download_status === 'failed') statusBadges += `<span class="mini-badge bad">❌ 下载失败</span>`;
+        if (it.cleanup_status === 'done') statusBadges += `<span class="mini-badge clean">🧹 抖音已清理</span>`;
+        else if (it.cleanup_status === 'queued') statusBadges += `<span class="mini-badge">🧹 待清理</span>`;
+
+        return `
+          <div class="v-card ${decCls} ${focusedCls}" data-idx="${idx}" data-id="${it.id}">
+            <div class="cover-wrap" onclick="focusAndPreview(${idx}, ${it.id})">
+              <input class="card-check" type="checkbox" ${checked} onclick="event.stopPropagation(); toggleSelectId(${it.id}, this.checked)" />
+              ${coverSrc
+                ? `<img loading="lazy" src="${esc(coverSrc)}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" /><div class="cover-fallback" style="display:none;">🎬 点此直接播放预览<br/>${esc(it.author || '')}</div>`
+                : `<div class="cover-fallback">🎬 点此直接播放预览<br/>${esc(it.author || '')}</div>`}
+              <span class="status-ribbon ${esc(it.decision)}">${esc(decLabel)}</span>
+              <span class="dur-badge">${esc(durStr)}</span>
+              <div class="play-hover"><div class="play-circle">▶</div></div>
+            </div>
+            <div class="v-body">
+              <div class="v-title" title="${esc(it.title)}" onclick="focusAndPreview(${idx}, ${it.id})">${esc(it.title || '（无标题作品）')}</div>
+              <div class="v-meta">
+                <span class="v-author" title="${esc(it.author)} ${esc(it.author_id || '')}">@${esc(it.author || '未知作者')}${it.author_id ? ' · ' + esc(it.author_id) : ''}</span>
+                <span>♥ ${fmtCount(it.digg_count)}${pubDate ? ' · ' + pubDate : ''}</span>
+              </div>
+              ${tagsArr.length ? `<div class="v-tags">${tagsArr.map((t) => `<span class="v-tag">${esc(t)}</span>`).join('')}</div>` : ''}
+              ${statusBadges ? `<div class="v-state-line">${statusBadges}</div>` : `<div class="v-state-line"><span class="mini-badge">${esc(it.source_name || '我的喜欢')}</span></div>`}
+              <div class="v-actions">
+                <select class="card-cat-sel" data-id="${it.id}" data-cur="${esc(it.category || '')}" onchange="assignSingleCategory(${it.id}, this.value)">
+                  ${catOptsBase}
+                </select>
+                <button class="btn btn-success btn-xs" onclick="quickMarkSingle(${it.id}, 'keep')">有用</button>
+                <button class="btn btn-danger btn-xs" onclick="quickMarkSingle(${it.id}, 'delete')">没用</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      // Sync dropdown values safely without HTML interpolation bugs
+      grid.querySelectorAll('.card-cat-sel').forEach((sel) => {
+        const val = sel.dataset.cur || '';
+        if (val) sel.value = val;
+      });
+    }
+
+    function toggleSelectId(id, isChecked) {
+      if (isChecked) triageState.selectedIds.add(id);
+      else triageState.selectedIds.delete(id);
+      $('selected-count').textContent = String(triageState.selectedIds.size);
+    }
+
+    function selectPageAll(flag) {
+      triageState.items.forEach((it) => {
+        if (flag) triageState.selectedIds.add(it.id);
+        else triageState.selectedIds.delete(it.id);
+      });
+      renderTriageGrid();
+      $('selected-count').textContent = String(triageState.selectedIds.size);
+    }
+
+    async function assignSingleCategory(id, catName) {
+      const cat = catName || ($('batch-cat-select').value || '整理归档');
+      await api('/api/triage/mark', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: [id], decision: 'keep', category: cat }),
+      });
+      loadTriageItems();
+    }
+
+    async function quickMarkSingle(id, decision) {
+      const cardCatSel = document.querySelector(`.card-cat-sel[data-id="${id}"]`);
+      const chosenCat = decision === 'keep'
+        ? ((cardCatSel && cardCatSel.value) || $('batch-cat-select').value || '整理归档')
+        : '';
+      await api('/api/triage/mark', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: [id], decision, category: chosenCat }),
+      });
+      loadTriageItems();
+    }
+
+    async function batchMarkSelected(decision, applyToFiltered = false) {
+      const ids = Array.from(triageState.selectedIds);
+      if (!applyToFiltered && !ids.length) {
+        return toast('请先勾选至少一个视频卡片', 'err');
+      }
+      const fp = _triageFilterParams();
+      const cat = decision === 'keep' ? ($('batch-cat-select').value || '整理归档') : '';
+      try {
+        const res = await api('/api/triage/mark', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ids,
+            decision,
+            category: cat,
+            apply_to_filtered: applyToFiltered,
+            filter_q: fp.q,
+            filter_decision: fp.decision,
+            filter_category: fp.category,
+            filter_source: fp.source_name,
+            filter_kind: fp.kind,
+            filter_max_duration: fp.max_duration,
+            filter_date_from: fp.date_from,
+            filter_date_to: fp.date_to,
+          }),
+        });
+        triageState.selectedIds.clear();
+        toast(`已更新 ${res.updated} 个视频`, 'ok');
+        loadTriageItems();
+      } catch (e) { toast(e.message, 'err'); }
+    }
+
+    async function batchMarkFilteredPrompt() {
+      const total = triageState.total || 0;
+      if (!total) return toast('当前筛选下没有视频', 'err');
+      const cat = $('batch-cat-select').value || '整理归档';
+      const ans = prompt(
+        `当前筛选共有 ${total} 个视频（含未翻到的分页）。\n请输入操作代号：\n1 = 全部标为【有用-下载】并归入「${cat}」\n2 = 全部标为【没用-取消】(后续在抖音删除收藏/点赞)`,
+        '1'
+      );
+      if (ans === '1') await batchMarkSelected('keep', true);
+      else if (ans === '2') await batchMarkSelected('delete', true);
+    }
+
+    async function createCategoryPrompt() {
+      const name = prompt('请输入新建分类文件夹名称（例如：AI工具、剪辑素材）：');
+      if (!name || !name.trim()) return;
+      try {
+        await api('/api/triage/categories', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: name.trim() }),
+        });
+        toast('分类已添加：' + name.trim(), 'ok');
+        loadTriageItems();
+      } catch (e) { toast(e.message, 'err'); }
+    }
+
+    async function deleteCategory(name) {
+      if (!confirm(`确认从顶部栏移除分类「${name}」？（已下载的视频文件不会被删除）`)) return;
+      try {
+        await api('/api/triage/categories/' + encodeURIComponent(name), { method: 'DELETE' });
+        if (triageState.filterCategory === name) triageState.filterCategory = '';
+        loadTriageItems();
+      } catch (e) { toast(e.message, 'err'); }
+    }
+
+    // ---------- Preview Modal & Keyboard Hotkeys ----------
+    async function focusAndPreview(idx, itemId) {
+      triageState.focusedIndex = idx;
+      renderTriageGrid();
+      await openPreviewModal(itemId);
+    }
+
+    async function openPreviewModal(itemId) {
+      previewCurrentId = itemId;
+      const item = triageState.items.find((x) => x.id === itemId);
+      $('pv-title').textContent = (item && item.title) ? item.title : '作品预览';
+      $('pv-ext-link').href = (item && item.url) ? item.url : '#';
+      if (item && item.category) $('pv-cat-select').value = item.category;
+      $('pv-meta').innerHTML = item
+        ? `<span>博主：<b>@${esc(item.author)}</b></span><span>来源：${esc(item.source_name || '')}</span><span>点赞：♥ ${fmtCount(item.digg_count)}</span>`
+        : '';
+      $('pv-media-box').innerHTML = `<div style="padding:36px;text-align:center;color:var(--muted);">⏳ 正在高速解析高清预览流...</div>`;
+      openModal('preview-modal');
+
+      try {
+        const res = await api(`/api/triage/preview-stream?item_id=${itemId}`);
+        if (res.kind === 'note' && res.images) {
+          $('pv-media-box').innerHTML =
+            (res.audio_url ? `<audio controls autoplay style="width:100%;margin-bottom:10px;" src="${esc(res.audio_url)}"></audio>` : '') +
+            `<div class="note-gallery">${res.images.map((u) => `<img src="${esc(u)}" />`).join('')}</div>`;
+        } else {
+          $('pv-media-box').innerHTML = `<video class="preview-player" controls autoplay playsinline src="${esc(res.stream_url)}"></video>`;
+        }
+      } catch (e) {
+        $('pv-media-box').innerHTML = `<div style="padding:24px;text-align:center;color:#e11d48;font-weight:700;">${esc(e.message)}<div style="margin-top:8px;font-size:12px;color:var(--muted);">提示：若原作品已删除/私密，可以直接点击下方「🗑 没用去清理」</div></div>`;
+      }
+    }
+
+    function closePreviewModal() {
+      const box = $('pv-media-box');
+      if (box) box.innerHTML = '';
+      previewCurrentId = null;
+      closeModal('preview-modal');
+    }
+
+    async function markPreviewItem(decision) {
+      if (!previewCurrentId) return;
+      const cat = decision === 'keep' ? ($('pv-cat-select').value || '整理归档') : '';
+      await api('/api/triage/mark', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: [previewCurrentId], decision, category: cat }),
+      });
+      toast(decision === 'keep' ? `已归入「${cat}」` : '已标为没用', 'ok');
+      await stepPreview(1, true);
+      loadTriageItems();
+    }
+
+    async function stepPreview(delta, stayIfEnd = false) {
+      const idx = triageState.items.findIndex((x) => x.id === previewCurrentId);
+      const next = idx + delta;
+      if (next >= 0 && next < triageState.items.length) {
+        await focusAndPreview(next, triageState.items[next].id);
+      } else if (stayIfEnd) {
+        closePreviewModal();
+      }
+    }
+
+    document.addEventListener('keydown', async (e) => {
+      if (currentTab !== 'triage') return;
+      const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
+      if (['input', 'textarea', 'select'].includes(tag)) return;
+
+      if (e.key === 'Escape') {
+        closePreviewModal();
+        closeModal('execute-modal');
+        closeModal('rules-modal');
+        closeModal('detail-modal');
+        return;
+      }
+
+      const pvOpen = $('preview-modal').classList.contains('open');
+      if (!triageState.items.length) return;
+      if (triageState.focusedIndex < 0 || triageState.focusedIndex >= triageState.items.length) {
+        triageState.focusedIndex = 0;
+      }
+      const curItem = triageState.items[triageState.focusedIndex];
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        if (pvOpen) closePreviewModal();
+        else await openPreviewModal(curItem.id);
+      } else if (e.key === 'ArrowRight' || e.key === 'j' || e.key === 'J') {
+        e.preventDefault();
+        if (pvOpen) await stepPreview(1);
+        else {
+          if (triageState.focusedIndex + 1 < triageState.items.length) {
+            triageState.focusedIndex += 1;
+            renderTriageGrid();
+          } else turnPage(1);
+        }
+      } else if (e.key === 'ArrowLeft' || e.key === 'k' || e.key === 'K') {
+        e.preventDefault();
+        if (pvOpen) await stepPreview(-1);
+        else if (triageState.focusedIndex > 0) {
+          triageState.focusedIndex -= 1;
+          renderTriageGrid();
+        } else turnPage(-1);
+      } else if (e.key === 'a' || e.key === 'A') {
+        e.preventDefault();
+        if (pvOpen) await markPreviewItem('keep');
+        else {
+          await quickMarkSingle(curItem.id, 'keep');
+          triageState.focusedIndex = Math.min(triageState.items.length - 1, triageState.focusedIndex + 1);
+        }
+      } else if (e.key === 'd' || e.key === 'D' || e.key === 'Delete') {
+        e.preventDefault();
+        if (pvOpen) await markPreviewItem('delete');
+        else {
+          await quickMarkSingle(curItem.id, 'delete');
+          triageState.focusedIndex = Math.min(triageState.items.length - 1, triageState.focusedIndex + 1);
+        }
+      } else if (/^[1-9]$/.test(e.key)) {
+        const idxCat = parseInt(e.key, 10) - 1;
+        const cat = triageState.categories[idxCat];
+        if (!cat) return;
+        e.preventDefault();
+        const targetId = pvOpen && previewCurrentId ? previewCurrentId : curItem.id;
+        await api('/api/triage/mark', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ids: [targetId], decision: 'keep', category: cat }),
+        });
+        toast(`⚡ 快捷键分入「${cat}」`, 'ok');
+        if (pvOpen) await stepPreview(1, true);
+        else triageState.focusedIndex = Math.min(triageState.items.length - 1, triageState.focusedIndex + 1);
+        loadTriageItems();
+      }
+    });
+
+    // ---------- Rules & Excel & Execute ----------
+    async function openRulesModal() {
+      openModal('rules-modal');
+      await loadRules();
+    }
+
+    async function loadRules() {
+      const rules = await api('/api/triage/rules');
+      $('rules-list').innerHTML = rules.length
+        ? rules.map((r) => `
+          <div class="item-row">
+            <div>
+              <b>${r.action === 'delete' ? '🗑 没用清理' : '✅ ' + esc(r.category)}</b>
+              <span style="color:var(--muted);margin-left:8px;">关键词：${esc(r.keywords)}</span>
+            </div>
+            <button class="btn btn-soft btn-xs" onclick="deleteRule(${r.id})">删除</button>
+          </div>`).join('')
+        : `<div style="color:var(--muted);font-size:12px;">暂无规则</div>`;
+    }
+
+    async function addRule() {
+      const kw = $('rule-kw').value.trim();
+      const act = $('rule-act').value;
+      const cat = $('rule-cat').value.trim();
+      try {
+        await api('/api/triage/rules', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ keywords: kw, category: cat, action: act }),
+        });
+        $('rule-kw').value = '';
+        toast('规则已添加', 'ok');
+        await loadRules();
+        loadTriageItems();
+      } catch (e) { toast(e.message, 'err'); }
+    }
+
+    async function deleteRule(id) {
+      await api(`/api/triage/rules/${id}`, { method: 'DELETE' });
+      await loadRules();
+    }
+
+    async function runAutoClassify(overwrite = false) {
+      try {
+        const res = await api('/api/triage/auto-classify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ overwrite }),
+        });
+        toast(`🪄 自动预分类命中并更新了 ${res.matched} 个作品！`, 'ok');
+        loadTriageItems();
+      } catch (e) { toast(e.message, 'err'); }
+    }
+
+    function exportTriageExcel() {
+      const fp = _triageFilterParams();
+      const qs = new URLSearchParams({
+        q: fp.q,
+        decision: fp.decision,
+        category: fp.category,
+        source_name: fp.source_name,
+      });
+      window.location.href = '/api/triage/export-xlsx?' + qs.toString();
+      toast('正在下载 Excel 表格...');
+    }
+
+    async function importTriageExcel(file) {
+      if (!file) return;
+      const fd = new FormData();
+      fd.append('file', file);
+      try {
+        const res = await api('/api/triage/import-xlsx', { method: 'POST', body: fd });
+        toast(`📤 成功回填导入 ${res.updated} 条分类与决定！`, 'ok');
+        loadTriageItems();
+      } catch (e) { toast(e.message, 'err'); }
+    }
+
+    async function openExecuteModal() {
+      await loadTriageItems();
+      const st = triageState.stats;
+      $('exec-summary-box').innerHTML = `
+        <div>✅ 已标记「有用」准备下载：<b>${st.keep}</b> 个（其中已完成 ${st.downloaded} 个，本次会跳过已下载项）</div>
+        <div style="margin-top:4px;">🗑 已标记「没用」准备在抖音取消：<b>${st.delete}</b> 个</div>
+        <div style="margin-top:4px;">⚠️ 原作品已失效：<b>${st.dead}</b> 个 · ⏳ 尚有 <b>${st.pending}</b> 个待决定本次不动</div>
+      `;
+      openModal('execute-modal');
+    }
+
+    async function confirmExecuteTriage() {
+      const lim = parseInt($('ex-limit').value || '0', 10);
+      try {
+        const res = await api('/api/triage/execute', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            download_keep: $('ex-dl-keep').checked,
+            uncollect_after_keep: $('ex-keep-uncollect').checked,
+            unlike_after_keep: $('ex-keep-unlike').checked,
+            cleanup_delete_items: $('ex-clean-del').checked,
+            cleanup_dead_items: $('ex-clean-dead').checked,
+            clean_unlike: true,
+            clean_uncollect: true,
+            limit_keep: lim > 0 ? lim : null,
+            limit_delete: lim > 0 ? lim : null,
+            quality: $('ex-quality').value || 'best',
+          }),
+        });
+        closeModal('execute-modal');
+        toast(`🚀 已下发：下载 ${res.download_count} 条，清理队列新增 ${res.cleanup_queued} 条`, 'ok');
+        loadCleanupStatus();
+        loadTasks();
+        if (res.download_count > 0) switchTab('tasks');
+      } catch (e) { toast(e.message, 'err'); }
+    }
+
+    async function runCleanupTrial() {
+      try {
+        const res = await api('/api/triage/cleanup-trial', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ count: 3, clean_unlike: true, clean_uncollect: true }),
+        });
+        toast(`🧪 已派发前 ${res.trial_count} 条给打开着抖音网页的插件试跑，请在上方看状态`, 'ok');
+        loadCleanupStatus();
+      } catch (e) { toast(e.message, 'err'); }
+    }
+
+    async function cleanupDeadItems() {
+      try {
+        const res = await api('/api/triage/cleanup-dead', { method: 'POST' });
+        toast(`🧹 已加入 ${res.queued} 条失效作品自动取消点赞/收藏`, 'ok');
+        loadCleanupStatus();
+      } catch (e) { toast(e.message, 'err'); }
+    }
+
+    async function clearTriageScope(scope) {
+      const msg = scope === 'done'
+        ? '仅清理整理台中「已下载本地」或「抖音已清理」的已完成卡片（不会删硬盘文件），确定吗？'
+        : '确定清空整理台里的全部卡片与断点续抓记录吗？（不会删除硬盘已下载视频）';
+      if (!confirm(msg)) return;
+      await api('/api/triage/clear', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scope }),
+      });
+      triageState.selectedIds.clear();
+      toast('整理台已清理', 'ok');
+      loadTriageItems();
+    }
+
+    // ---------- Cleanup Strip ----------
+    async function loadCleanupStatus() {
+      try {
+        const st = await api('/api/cleanup/status');
+        const total = (st.pending || 0) + (st.done || 0) + (st.paused_count || 0) + (st.failed || 0);
+        const strip = $('cleanup-strip');
+        if (total === 0) {
+          strip.classList.add('hidden');
+          return;
+        }
+        strip.classList.remove('hidden');
+        strip.classList.toggle('paused', Boolean(st.paused));
+        $('cleanup-strip-title').textContent = st.paused ? `⏸ 自动清理已暂停（${st.reason || '手动/保护'}）` : '🧹 自动清理运行中：';
+        $('cleanup-strip-detail').textContent = `待清理 ${st.pending} · 已清理 ${st.done} · 暂停 ${st.paused_count} · 失败 ${st.failed}`;
+        $('btn-pause-cleanup').classList.toggle('hidden', Boolean(st.paused));
+        $('btn-resume-cleanup').classList.toggle('hidden', !st.paused && !st.paused_count && !st.failed);
+      } catch (_) {}
+    }
+    async function pauseCleanup() { await api('/api/cleanup/pause', { method: 'POST' }); loadCleanupStatus(); }
+    async function resumeCleanup() { await api('/api/cleanup/resume', { method: 'POST' }); loadCleanupStatus(); }
+
+    // ---------- TAB 2: UNIVERSAL DOWNLOADER ----------
+    let parsedMeta = null;
+
+    async function parseUrl() {
+      const lines = $('dl-urls').value.split('\n').map((s) => s.trim()).filter(Boolean);
+      if (!lines.length) return toast('请先粘贴一个视频或网页链接', 'err');
+      $('btn-parse').disabled = true;
+      $('btn-parse').textContent = '解析中...';
+      try {
+        const data = await api('/api/parse', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: lines[0] }),
+        });
+        parsedMeta = data;
+        $('parse-thumb').src = data.thumbnail || '/static/assets/app_icon.png';
+        $('parse-title').textContent = data.title || '未知标题';
+        $('parse-platform').textContent = data.platform || '自动识别';
+        $('parse-author').textContent = data.uploader || '未知作者';
+        $('parse-dur').textContent = data.is_playlist ? `合集 · 共 ${data.entry_count} 集` : (fmtDur(data.duration) || '单视频');
+        const sel = $('parse-format');
+        sel.innerHTML = `<option value="">🏆 自动最佳画质 + 音轨</option>` +
+          (data.formats || []).map((f) => `<option value="${esc(f.format_id || '')}">${esc(f.label)}${f.has_audio ? '' : ' (自动补配声音)'}</option>`).join('');
+        $('parse-result').classList.remove('hidden');
+        toast('解析成功！请选择画质或直接下载', 'ok');
+      } catch (e) { toast(e.message, 'err'); }
+      finally {
+        $('btn-parse').disabled = false;
+        $('btn-parse').textContent = '🔍 先解析看看画质';
+      }
+    }
+
+    async function downloadParsedFormat() {
+      if (!parsedMeta) return;
+      const fmtId = $('parse-format').value || null;
+      await submitUniversalDownload([parsedMeta.resolved_url], $('dl-quality').value, fmtId, parsedMeta.is_playlist);
+    }
+
+    async function startUniversalDownload() {
+      const urls = $('dl-urls').value.split('\n').map((s) => s.trim()).filter(Boolean);
+      if (!urls.length) return toast('请先粘贴视频链接', 'err');
+      await submitUniversalDownload(urls, $('dl-quality').value, null, $('dl-playlist').checked);
+    }
+
+    async function submitUniversalDownload(urls, quality, format_id, is_playlist) {
+      try {
+        await api('/api/download', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ urls, quality, format_id, is_playlist }),
+        });
+        toast('已加入下载队列，正在后台全速下载', 'ok');
+        switchTab('tasks');
+      } catch (e) { toast(e.message, 'err'); }
+    }
+
+    // ---------- TAB 3: TASKS QUEUE ----------
+    async function loadTasks() {
+      try {
+        const tasks = await api('/api/tasks');
+        const activeCnt = tasks.filter((t) => t.status === 'queued' || t.status === 'downloading').length;
+        $('badge-tasks').textContent = activeCnt > 0 ? activeCnt : tasks.length;
+
+        const listEl = $('task-list');
+        if (!tasks.length) {
+          listEl.innerHTML = `<div style="text-align:center;padding:30px;color:var(--muted);">当前队列空空如也 ~ 去「📱 抖音整理台」或「🌐 全网下载」添加视频吧！</div>`;
+          return;
+        }
+        const statusLabel = { queued: '⏳ 排队中', downloading: '⬇️ 下载中', completed: '✅ 已完成', failed: '❌ 失败', cancelled: '⏹ 已取消' };
+        listEl.innerHTML = tasks.map((t) => {
+          const pct = Math.max(0, Math.min(100, Number(t.progress || 0)));
+          const fillCls = t.status === 'completed' ? 'done' : (t.status === 'failed' ? 'err' : '');
+          const statsTxt = t.total_count > 1
+            ? `成功 ${t.downloaded_count} · 跳过 ${t.skipped_count} · 失败 ${t.failed_count} / 共 ${t.total_count}`
+            : (t.speed ? `速度 ${t.speed} · 剩余 ${t.eta || '--'}` : '');
+
+          return `
+            <div class="task-card">
+              <div class="task-head">
+                <div style="flex:1;min-width:240px;">
+                  <div class="task-title">${esc(t.title || t.url)}</div>
+                  <div style="font-size:12px;color:var(--muted);margin-top:2px;">
+                    <span>${esc(statusLabel[t.status] || t.status)}</span>
+                    ${t.platform ? ` · <span>${esc(t.platform)}</span>` : ''}
+                    ${statsTxt ? ` · <span>${esc(statsTxt)}</span>` : ''}
+                  </div>
+                </div>
+                <div class="btn-group">
+                  ${(t.status === 'queued' || t.status === 'downloading')
+                    ? `<button class="btn btn-soft btn-xs" onclick="cancelTask('${esc(t.id)}')">⏹ 取消</button>`
+                    : `<button class="btn btn-soft btn-xs" onclick="retryTask('${esc(t.id)}')">🔄 重试</button>`}
+                  ${t.total_count > 1 || t.failed_count > 0
+                    ? `<button class="btn btn-soft btn-xs" onclick="openTaskDetail('${esc(t.id)}', '${esc(t.title || '')}')">📋 明细</button>`
+                    : ''}
+                  ${t.output_path
+                    ? `<button class="btn btn-soft btn-xs" data-path="${esc(t.output_path)}" onclick="openSaveDir(this.dataset.path)">📂 所在位置</button>`
+                    : ''}
+                  <button class="btn btn-danger btn-xs" onclick="deleteTask('${esc(t.id)}')">🗑 删除</button>
+                </div>
+              </div>
+              <div class="progress-track"><div class="progress-fill ${fillCls}" style="width:${pct}%"></div></div>
+              ${t.error ? `<div style="font-size:12px;color:#be123c;margin-top:4px;">${esc(t.error)}</div>` : ''}
+            </div>
+          `;
+        }).join('');
+      } catch (e) { toast('刷新任务失败：' + e.message, 'err'); }
+    }
+
+    async function deleteTask(id) {
+      try {
+        await api(`/api/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        toast('已移除该条任务记录', 'ok');
+        loadTasks();
+      } catch (e) { toast(e.message, 'err'); }
+    }
+
+    async function clearTasks(all) {
+      if (all && !confirm('确定清空队列中的全部任务记录？（已下载到电脑硬盘的视频文件不会被删除）')) return;
+      await api('/api/tasks?all=' + (all ? 'true' : 'false'), { method: 'DELETE' });
+      toast(all ? '已清空全部任务记录' : '已清理完成和失败记录', 'ok');
+      loadTasks();
+    }
+
+    async function cancelTask(id) {
+      await api(`/api/tasks/${encodeURIComponent(id)}/cancel`, { method: 'POST' });
+      loadTasks();
+    }
+
+    async function retryTask(id) {
+      await api(`/api/tasks/${encodeURIComponent(id)}/retry`, { method: 'POST' });
+      toast('已重新放入队列重试', 'ok');
+      loadTasks();
+    }
+
+    async function openTaskDetail(id, title) {
+      detailTaskId = id;
+      detailFilterStatus = '';
+      $('dm-title').textContent = title || '任务明细';
+      $('dm-report-link').href = `/api/tasks/${encodeURIComponent(id)}/report`;
+      openModal('detail-modal');
+      await loadDetailItems();
+    }
+
+    function filterDetailStatus(st) {
+      detailFilterStatus = st;
+      loadDetailItems();
+    }
+
+    async function loadDetailItems() {
+      if (!detailTaskId) return;
+      const qs = detailFilterStatus ? `?status=${detailFilterStatus}` : '';
+      const data = await api(`/api/tasks/${encodeURIComponent(detailTaskId)}/items${qs}`);
+      const sm = data.summary || {};
+      $('dm-summary').innerHTML = `
+        <span class="mini-badge ok">完成 ${sm.completed || 0}</span>
+        <span class="mini-badge">跳过 ${sm.skipped || 0}</span>
+        <span class="mini-badge bad">失败 ${sm.failed || 0}</span>
+        <span class="mini-badge">失效 ${sm.deleted_or_private || 0}</span>
+      `;
+      $('dm-items').innerHTML = (data.items || []).map((it) => `
+        <div class="item-row">
+          <div style="flex:1;min-width:200px;">
+            <b>${esc(it.author || '')}</b> · ${esc(it.title || it.url)}
+            ${it.error ? `<div style="color:#be123c;">${esc(it.error)}</div>` : ''}
+          </div>
+          <div class="btn-group">
+            <span class="mini-badge">${esc(it.status)}</span>
+            ${it.uncollect_status ? `<span class="mini-badge clean">清理:${esc(it.uncollect_status)}</span>` : ''}
+            ${it.output_path ? `<button class="btn btn-soft btn-xs" data-path="${esc(it.output_path)}" onclick="openSaveDir(this.dataset.path)">定位</button>` : ''}
+          </div>
+        </div>
+      `).join('') || `<div style="color:var(--muted);font-size:12px;">该状态暂无条目</div>`;
+    }
+
+    async function retryDetailFailed() {
+      if (!detailTaskId) return;
+      const res = await api(`/api/tasks/${encodeURIComponent(detailTaskId)}/retry-failed`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ only_retryable: true }),
+      });
+      toast(`已重新排队 ${res.count || 0} 条可重试失败项`, 'ok');
+      closeModal('detail-modal');
+      loadTasks();
+    }
+
+    // ---------- TAB 4: SETTINGS & COOKIES ----------
+    async function loadSettings() {
+      try {
+        const s = await api('/api/settings');
+        appSettings = s;
+        applyThemeFromSettings(s);
+        $('header-save-path').textContent = s.download_dir || '';
+        $('header-save-path').title = s.download_dir || '';
+        if ($('s-dir')) {
+          $('s-dir').value = s.download_dir || '';
+          $('s-proxy').value = s.proxy || '';
+          $('s-quality').value = s.max_quality || 'best';
+          $('s-conc').value = s.batch_concurrency || 2;
+          $('s-clean-mode').value = s.cleanup_mode || 'api';
+          $('s-clean-pace').value = (Number(s.cleanup_delay_min || 3) >= 4.5) ? 'slow' : 'normal';
+          $('s-autoproxy-hint').textContent = s.auto_proxy
+            ? `系统已自动识别到海外代理：${s.auto_proxy}`
+            : '当前未检测到本机代理（抖音/B站直连不受影响）';
+        }
+      } catch (_) {}
+    }
+
+    async function saveSettings() {
+      const pace = $('s-clean-pace').value;
+      const payload = {
+        download_dir: $('s-dir').value.trim(),
+        proxy: $('s-proxy').value.trim(),
+        max_quality: $('s-quality').value,
+        sleep_interval: appSettings.sleep_interval || 1,
+        max_sleep_interval: appSettings.max_sleep_interval || 3,
+        concurrent_fragments: appSettings.concurrent_fragments || 4,
+        batch_concurrency: Math.max(1, Math.min(5, parseInt($('s-conc').value || '2', 10))),
+        theme_bg_mode: document.body.classList.contains('solid-mode') ? 'solid' : (appSettings.theme_bg_mode === 'custom' ? 'custom' : 'anime'),
+        theme_bg_opacity: Number($('opacity-slider').value) / 100,
+        cleanup_delay_min: pace === 'slow' ? 5.0 : 3.0,
+        cleanup_delay_max: pace === 'slow' ? 8.0 : 5.0,
+        cleanup_mode: $('s-clean-mode').value || 'api',
+      };
+      try {
+        await api('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        toast('全部设置已保存生效！', 'ok');
+        loadSettings();
+      } catch (e) { toast(e.message, 'err'); }
+    }
+
+    function copyExtPath() {
+      const val = $('ext-folder-path').value;
+      navigator.clipboard.writeText(val).then(
+        () => toast('插件路径已复制，直接去浏览器的「加载已解压的扩展程序」粘贴打开即可！', 'ok'),
+        () => toast('请手动全选复制：' + val)
+      );
+    }
+
+    async function loadCookies() {
+      try {
+        const list = await api('/api/cookies');
+        $('cookie-list').textContent = list.length ? '已存登录凭证平台：' + list.join('、') : '暂未手工存入任何凭证';
+      } catch (_) {}
+    }
+
+    async function saveManualCookie() {
+      const plat = $('cookie-plat').value;
+      const content = $('cookie-txt').value.trim();
+      if (!content) return toast('请先粘贴内容', 'err');
+      await api('/api/cookies', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ platform: plat, content }),
+      });
+      $('cookie-txt').value = '';
+      toast('凭证已保存', 'ok');
+      loadCookies();
+    }
+
+    // ---------- Init & Smart Background Polling ----------
+    (async function boot() {
+      await loadSettings();
+      await refreshHealth();
+      await loadTriageItems();
+      await loadCleanupStatus();
+      loadTasks();
+      setInterval(() => {
+        refreshHealth();
+        loadCleanupStatus();
+        if (currentTab === 'tasks') loadTasks();
+      }, 3000);
+    })();
+  </script>
+</body>
+</html>

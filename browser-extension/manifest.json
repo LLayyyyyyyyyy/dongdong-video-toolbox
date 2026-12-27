@@ -1,0 +1,41 @@
+{
+  "manifest_version": 3,
+  "name": "东东视频下载工具箱",
+  "version": "2.1.0",
+  "description": "在抖音、TikTok、B站、YouTube及任意网页播放器右上角显示最高画质一键下载按钮（类似夸克），一键将抖音万条喜欢与收藏同步至本地整理台分类下载并安全自动清理。",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "permissions": [
+    "cookies",
+    "webRequest",
+    "tabs",
+    "storage",
+    "scripting"
+  ],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "东东视频下载工具箱"
+  },
+  "content_scripts": [
+    {
+      "matches": ["*://*.douyin.com/*"],
+      "js": ["page_hook.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

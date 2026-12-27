@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>东东视频下载工具箱</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      width: 348px;
+      background: linear-gradient(145deg, #f3f6ff, #fff0f7);
+      color: #1e293b;
+      font-family: "PingFang SC", "Microsoft YaHei UI", "Segoe UI", -apple-system, sans-serif;
+      padding: 14px;
+      font-size: 13px;
+    }
+    .hdr { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 8px; }
+    .hdr-brand { display: flex; align-items: center; gap: 8px; }
+    .hdr-brand img { width: 28px; height: 28px; border-radius: 8px; border: 1px solid #fff; box-shadow: 0 2px 8px rgba(91,124,250,0.2); }
+    .hdr h2 { margin: 0; font-size: 15px; font-weight: 800; color: #3b5bdb; }
+    .dot { font-size: 11px; padding: 3px 9px; border-radius: 999px; background: #e2e8f0; color: #475569; font-weight: 700; }
+    .dot.ok { background: #dcfce7; color: #15803d; }
+    .dot.err { background: #ffe4e6; color: #be123c; }
+    .card { background: rgba(255,255,255,0.92); border: 1px solid rgba(148,163,184,0.35); border-radius: 12px; padding: 11px; margin-bottom: 10px; box-shadow: 0 4px 12px rgba(31,41,85,0.06); }
+    .lbl { font-size: 12px; font-weight: 700; color: #475569; margin-bottom: 6px; display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    select {
+      width: 100%; background: #fff; color: #1e293b; border: 1px solid #cbd5e1;
+      border-radius: 9px; padding: 7px 9px; font-size: 12px; margin-bottom: 8px; outline: none;
+    }
+    .btn {
+      width: 100%; background: linear-gradient(135deg, #5b7cfa, #a855f7); color: #fff; border: none; border-radius: 9px;
+      padding: 9px 12px; font-size: 13px; font-weight: 700; cursor: pointer;
+    }
+    .btn:hover { filter: brightness(1.06); }
+    .btn-sub { background: #f1f5f9; color: #1e293b; border: 1px solid #cbd5e1; font-weight: 600; margin-top: 6px; }
+    .btn-sub:hover { border-color: #5b7cfa; color: #3b5bdb; }
+    .stream-row {
+      display: flex; justify-content: space-between; align-items: center; gap: 6px;
+      padding: 6px 0; border-top: 1px solid #e2e8f0; font-size: 11px;
+    }
+    .stream-row:first-child { border-top: none; }
+    .stream-url { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; color: #475569; }
+    .mini { background: #5b7cfa; color: #fff; border: none; border-radius: 6px; padding: 4px 8px; cursor: pointer; font-size: 11px; font-weight: 700; }
+    .msg { font-size: 12px; margin-top: 8px; color: #3b5bdb; font-weight: 600; word-break: break-all; }
+    .msg.err { color: #be123c; }
+    .msg.ok { color: #15803d; }
+  </style>
+</head>
+<body>
+  <div class="hdr">
+    <div class="hdr-brand">
+      <img src="icons/icon48.png" alt="东东" />
+      <h2>东东视频下载工具箱</h2>
+    </div>
+    <span class="dot" id="srv-status">检测中...</span>
+  </div>
+
+  <div class="card">
+    <span class="lbl" id="page-title">当前网页</span>
+    <select id="quality">
+      <option value="preset:best">🏆 最高可用画质 (推荐，自动配声音)</option>
+      <option value="preset:1080">1080P 高清</option>
+      <option value="preset:720">720P 流畅</option>
+      <option value="preset:480">480P 省流</option>
+    </select>
+    <button class="btn" id="btn-dl">⬇️ 下载当前页面视频</button>
+    <button class="btn btn-sub" id="btn-parse">🔍 解析可选清晰度</button>
+  </div>
+
+  <div class="card" id="streams-card" style="display:none;">
+    <span class="lbl">自动抓到的网页视频流</span>
+    <div id="streams-list"></div>
+  </div>
+
+  <button class="btn btn-sub" id="btn-open" style="margin-top:0;">🗂 打开东东整理台 / 下载管理界面</button>
+  <div class="msg" id="msg"></div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

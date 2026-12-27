@@ -1,0 +1,47 @@
+name: Build Windows Offline Installer
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MinGW-w64 and NSIS
+        run: |
+          choco install mingw nsis -y
+
+      - name: Assemble offline Windows Python 3.12 runtime
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path build-rt -Force | Out-Null
+          Invoke-WebRequest -Uri "https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip" -OutFile py_embed.zip
+          Expand-Archive -Path py_embed.zip -DestinationPath build-rt -Force
+          Set-Content -Path (Get-ChildItem build-rt/python*._pth | Select-Object -First 1).FullName -Value @("python312.zip", ".", "Lib\site-packages", "..", "import site") -Encoding ASCII
+          Invoke-WebRequest -Uri "https://bootstrap.pypa.io/get-pip.py" -OutFile get-pip.py
+          .\build-rt\python.exe get-pip.py --no-warn-script-location
+          .\build-rt\python.exe -m pip install -r requirements.txt --no-warn-script-location --no-compile
+          .\build-rt\python.exe -c "import fastapi, uvicorn, yt_dlp, openpyxl, python_multipart, deno, imageio_ffmpeg, certifi"
+
+      - name: Compile native Windows GUI launcher
+        shell: cmd
+        run: |
+          windres launcher\resource.rc -O coff -o launcher\resource.res
+          gcc -municode -mwindows -O2 launcher\launcher.c launcher\resource.res -o "东东视频下载工具箱.exe" -lws2_32 -lshell32
+
+      - name: Build Windows Offline Installer (.exe)
+        shell: cmd
+        run: |
+          if not exist release mkdir release
+          "C:\Program Files (x86)\NSIS\makensis.exe" /DRUNTIME_DIR=build-rt /DOUTFILE=release\东东视频下载工具箱-v2.1-全离线安装程序.exe installer.nsi
+
+      - name: Upload Windows Installer Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DongDongToolbox-Windows-Offline-Installer
+          path: release/*.exe

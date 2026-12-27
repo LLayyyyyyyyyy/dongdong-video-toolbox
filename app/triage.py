@@ -1,0 +1,1294 @@
+import csv
+import io
+import json
+import mimetypes
+import re
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from fastapi import APIRouter, File, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, Response, StreamingResponse
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.worksheet.datavalidation import DataValidation
+from pydantic import BaseModel
+
+ALLOWED_MEDIA_HOST_HINTS = (
+    "douyinpic.com",
+    "byteimg.com",
+    "pstatp.com",
+    "iesdouyin.com",
+    "douyinvod.com",
+    "bytevod.com",
+    "douyinstatic.com",
+    "snssdk.com",
+    "amemv.com",
+    "hdslb.com",
+    "bilivideo.com",
+    "ytimg.com",
+)
+
+
+class TriageImportItem(BaseModel):
+    url: str
+    video_id: str
+    title: str = ""
+    author: str = "未知作者"
+    author_id: str = ""
+    cover_url: str = ""
+    duration: int = 0
+    digg_count: int = 0
+    create_time: int = 0
+    kind: str = "video"
+    aweme_type: int = 0
+    source_kind: str = "favorite"
+    source_name: str = "我的喜欢"
+    collects_id: str = ""
+    video_candidates: Optional[List[Dict[str, Any]]] = None
+    image_urls: Optional[List[str]] = None
+    live_video_urls: Optional[List[str]] = None
+    audio_url: Optional[str] = None
+
+
+class TriageImportRequest(BaseModel):
+    items: List[TriageImportItem] = []
+    folders: Optional[List[Dict[str, Any]]] = None
+    sync_state: Optional[Dict[str, Any]] = None
+    page_url: str = ""
+
+
+class TriageMarkRequest(BaseModel):
+    ids: List[int] = []
+    apply_to_filtered: bool = False
+    filter_q: str = ""
+    filter_decision: str = "all"
+    filter_category: str = ""
+    filter_source: str = ""
+    filter_kind: str = ""
+    filter_max_duration: int = 0
+    filter_date_from: str = ""
+    filter_date_to: str = ""
+    decision: Optional[str] = None  # pending | keep | delete
+    category: Optional[str] = None
+
+
+class CategoryCreateRequest(BaseModel):
+    name: str
+
+
+class RuleCreateRequest(BaseModel):
+    keywords: str
+    category: str
+    action: str = "keep"
+
+
+class AutoClassifyRequest(BaseModel):
+    overwrite: bool = False
+
+
+class TriageClearRequest(BaseModel):
+    scope: str = "all"  # all | done | ids
+    ids: List[int] = []
+
+
+class TriageExecuteRequest(BaseModel):
+    download_keep: bool = True
+    uncollect_after_keep: bool = True
+    unlike_after_keep: bool = True
+    cleanup_delete_items: bool = True
+    cleanup_dead_items: bool = True
+    clean_unlike: bool = True
+    clean_uncollect: bool = True
+    limit_keep: Optional[int] = None
+    limit_delete: Optional[int] = None
+    quality: str = "best"
+
+
+class TriageCleanupTrialRequest(BaseModel):
+    count: int = 3
+    clean_unlike: bool = True
+    clean_uncollect: bool = True
+
+
+class BridgeDetailResponse(BaseModel):
+    video_id: str = ""
+    deleted: bool = False
+    error: str = ""
+    title: str = ""
+    author: str = ""
+    author_id: str = ""
+    kind: str = "video"
+    aweme_type: int = 0
+    video_candidates: Optional[List[Dict[str, Any]]] = None
+    image_urls: Optional[List[str]] = None
+    live_video_urls: Optional[List[str]] = None
+    audio_url: Optional[str] = None
+
+
+def _is_safe_cdn_url(url: str) -> bool:
+    try:
+        u = urllib.parse.urlparse(url)
+        if u.scheme not in ("http", "https"):
+            return False
+        host = (u.hostname or "").lower()
+        return any(h in host for h in ALLOWED_MEDIA_HOST_HINTS)
+    except Exception:
+        return False
+
+
+def _merge_sources_str(old_val: str, new_val: str) -> str:
+    parts = [p.strip() for p in re.split(r"\s*·\s*", old_val or "") if p.strip()]
+    nv = (new_val or "").strip()
+    if nv and nv not in parts:
+        parts.append(nv)
+    return " · ".join(parts)
+
+
+def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
+    router = APIRouter()
+
+    BASE_DIR: Path = deps["BASE_DIR"]
+    DATA_DIR: Path = deps["DATA_DIR"]
+    DOWNLOAD_DIR: Path = deps["DOWNLOAD_DIR"]
+    db_lock = deps["db_lock"]
+    get_conn = deps["get_conn"]
+    load_settings = deps["load_settings"]
+    save_settings = deps["save_settings"]
+    extract_hashtags = deps["extract_hashtags"]
+    normalize_list_folder_name = deps["normalize_list_folder_name"]
+    verify_saved_path_ready = deps["verify_saved_path_ready"]
+    enqueue_cleanup_item = deps["enqueue_cleanup_item"]
+    cleanup_paused_state = deps["cleanup_paused_state"]
+    touch_extension = deps["touch_extension"]
+    pending_detail_requests = deps["pending_detail_requests"]
+    fetch_douyin_detail = deps["fetch_douyin_detail"]
+    request_live_douyin_detail = deps["request_live_douyin_detail"]
+    start_batch_download_fn = deps["start_batch_download_fn"]
+    BatchDownloadRequest = deps["BatchDownloadRequest"]
+    BatchItem = deps["BatchItem"]
+    open_url_in_browser = deps["open_url_in_browser"]
+
+    def _build_filter_sql(
+        q: str = "",
+        decision: str = "all",
+        category: str = "",
+        source_name: str = "",
+        kind: str = "",
+        download_status: str = "",
+        max_duration: int = 0,
+        date_from: str = "",
+        date_to: str = "",
+    ) -> Tuple[str, List[Any]]:
+        clauses = ["1=1"]
+        params: List[Any] = []
+        if decision and decision != "all":
+            clauses.append("decision = ?")
+            params.append(decision)
+        if category:
+            if category == "__unset__":
+                clauses.append("(category = '' OR category IS NULL)")
+            else:
+                clauses.append("category = ?")
+                params.append(category)
+        if source_name:
+            clauses.append("source_name LIKE ?")
+            params.append(f"%{source_name}%")
+        if kind:
+            clauses.append("kind = ?")
+            params.append(kind)
+        if download_status:
+            clauses.append("download_status = ?")
+            params.append(download_status)
+        if max_duration and max_duration > 0:
+            clauses.append("duration > 0 AND duration <= ?")
+            params.append(int(max_duration))
+        if date_from:
+            try:
+                ts0 = int(datetime.strptime(date_from.strip(), "%Y-%m-%d").timestamp())
+                clauses.append("create_time >= ?")
+                params.append(ts0)
+            except Exception:
+                pass
+        if date_to:
+            try:
+                ts1 = int(datetime.strptime(date_to.strip(), "%Y-%m-%d").timestamp()) + 86399
+                clauses.append("create_time > 0 AND create_time <= ?")
+                params.append(ts1)
+            except Exception:
+                pass
+        if q and q.strip():
+            like = f"%{q.strip()}%"
+            clauses.append("(title LIKE ? OR tags LIKE ? OR author LIKE ? OR author_id LIKE ? OR category LIKE ? OR source_name LIKE ? OR video_id LIKE ?)")
+            params.extend([like] * 7)
+        return " AND ".join(clauses), params
+
+    @router.post("/api/triage/import")
+    def import_triage_items(req: TriageImportRequest) -> Dict[str, Any]:
+        touch_extension(req.page_url)
+        now_ts = time.time()
+        inserted = 0
+        updated = 0
+
+        with db_lock, get_conn() as conn:
+            if req.folders:
+                for idx, f in enumerate(req.folders):
+                    raw_name = str(f.get("name") or "").strip()
+                    clean_cat = normalize_list_folder_name(raw_name)
+                    if clean_cat and clean_cat not in ("单视频下载", "我的喜欢", "观看历史", "博主主页"):
+                        conn.execute(
+                            "INSERT OR IGNORE INTO triage_categories (name, sort_order, source_type) VALUES (?, ?, 'collects')",
+                            (clean_cat, idx + 1),
+                        )
+
+            for it in req.items:
+                vid = str(it.video_id or "").strip()
+                if not vid:
+                    continue
+                vkey = f"douyin {vid}"
+                tags = extract_hashtags(it.title)
+                meta = {
+                    "video_id": vid,
+                    "title": it.title,
+                    "author": it.author,
+                    "author_id": it.author_id,
+                    "kind": it.kind or "video",
+                    "aweme_type": it.aweme_type or (68 if it.kind == "note" else 0),
+                    "video_candidates": it.video_candidates or [],
+                    "image_urls": it.image_urls or [],
+                    "live_video_urls": it.live_video_urls or [],
+                    "audio_url": it.audio_url,
+                    "collects_id": it.collects_id or "",
+                }
+                meta_str = json.dumps(meta, ensure_ascii=False)
+
+                default_cat = ""
+                if it.source_kind == "collects" and it.source_name:
+                    cand = normalize_list_folder_name(it.source_name)
+                    if cand not in ("单视频下载", "我的收藏"):
+                        default_cat = cand
+                        conn.execute(
+                            "INSERT OR IGNORE INTO triage_categories (name, sort_order, source_type) VALUES (?, 50, 'collects')",
+                            (cand,),
+                        )
+
+                existing = conn.execute(
+                    "SELECT id, source_name, category, cover_url, author_id, duration, digg_count, create_time FROM triage_items WHERE video_key = ?",
+                    (vkey,),
+                ).fetchone()
+                if existing:
+                    merged_src = _merge_sources_str(existing["source_name"], it.source_name)
+                    conn.execute(
+                        """
+                        UPDATE triage_items
+                        SET title = CASE WHEN ? != '' THEN ? ELSE title END,
+                            tags = CASE WHEN ? != '' THEN ? ELSE tags END,
+                            author = CASE WHEN ? != '' AND ? != '未知作者' THEN ? ELSE author END,
+                            author_id = CASE WHEN ? != '' THEN ? ELSE author_id END,
+                            cover_url = CASE WHEN ? != '' THEN ? ELSE cover_url END,
+                            duration = CASE WHEN ? > 0 THEN ? ELSE duration END,
+                            digg_count = CASE WHEN ? > 0 THEN ? ELSE digg_count END,
+                            create_time = CASE WHEN ? > 0 THEN ? ELSE create_time END,
+                            source_name = ?,
+                            collects_id = CASE WHEN ? != '' THEN ? ELSE collects_id END,
+                            category = CASE WHEN (category = '' OR category IS NULL) AND ? != '' THEN ? ELSE category END,
+                            meta_json = ?,
+                            updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            it.title, it.title,
+                            tags, tags,
+                            it.author, it.author, it.author,
+                            it.author_id, it.author_id,
+                            it.cover_url, it.cover_url,
+                            int(it.duration or 0), int(it.duration or 0),
+                            int(it.digg_count or 0), int(it.digg_count or 0),
+                            int(it.create_time or 0), int(it.create_time or 0),
+                            merged_src,
+                            it.collects_id, it.collects_id,
+                            default_cat, default_cat,
+                            meta_str,
+                            now_ts,
+                            existing["id"],
+                        ),
+                    )
+                    updated += 1
+                else:
+                    conn.execute(
+                        """
+                        INSERT INTO triage_items (
+                            video_key, platform, video_id, url, title, tags, author, author_id,
+                            cover_url, duration, digg_count, create_time, kind, aweme_type,
+                            source_kind, source_name, collects_id, decision, category,
+                            download_status, cleanup_status, output_path, meta_json, imported_at, updated_at
+                        ) VALUES (?, 'Douyin', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, '', '', '', ?, ?, ?)
+                        """,
+                        (
+                            vkey,
+                            vid,
+                            it.url,
+                            it.title,
+                            tags,
+                            it.author or "未知作者",
+                            it.author_id or "",
+                            it.cover_url or "",
+                            int(it.duration or 0),
+                            int(it.digg_count or 0),
+                            int(it.create_time or 0),
+                            it.kind or "video",
+                            int(it.aweme_type or (68 if it.kind == "note" else 0)),
+                            it.source_kind or "favorite",
+                            it.source_name or "我的喜欢",
+                            it.collects_id or "",
+                            default_cat,
+                            meta_str,
+                            now_ts,
+                            now_ts,
+                        ),
+                    )
+                    inserted += 1
+
+            if req.sync_state and req.sync_state.get("bucket_key"):
+                st = req.sync_state
+                bkey = str(st["bucket_key"])
+                conn.execute(
+                    """
+                    INSERT INTO triage_sync_state (bucket_key, source_name, cursor, has_more, total_hint, fetched_count, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(bucket_key) DO UPDATE SET
+                        source_name = excluded.source_name,
+                        cursor = excluded.cursor,
+                        has_more = excluded.has_more,
+                        total_hint = CASE WHEN excluded.total_hint > 0 THEN excluded.total_hint ELSE triage_sync_state.total_hint END,
+                        fetched_count = excluded.fetched_count,
+                        updated_at = excluded.updated_at
+                    """,
+                    (
+                        bkey,
+                        str(st.get("source_name") or ""),
+                        str(st.get("cursor") or "0"),
+                        1 if st.get("has_more", True) else 0,
+                        int(st.get("total_hint") or 0),
+                        int(st.get("fetched_count") or 0),
+                        now_ts,
+                    ),
+                )
+
+            total_in_db = conn.execute("SELECT COUNT(*) FROM triage_items").fetchone()[0]
+            conn.commit()
+
+        return {"status": "ok", "inserted": inserted, "updated": updated, "total": total_in_db}
+
+    @router.get("/api/triage/sync-state")
+    def get_triage_sync_state(bucket_key: str = "") -> Dict[str, Any]:
+        with db_lock, get_conn() as conn:
+            if bucket_key:
+                row = conn.execute("SELECT * FROM triage_sync_state WHERE bucket_key = ?", (bucket_key,)).fetchone()
+                return {"state": dict(row) if row else None}
+            rows = [dict(r) for r in conn.execute("SELECT * FROM triage_sync_state ORDER BY updated_at DESC").fetchall()]
+            return {"states": rows}
+
+    @router.post("/api/triage/sync-state/reset")
+    def reset_triage_sync_state(bucket_key: str = "") -> Dict[str, str]:
+        with db_lock, get_conn() as conn:
+            if bucket_key:
+                conn.execute("DELETE FROM triage_sync_state WHERE bucket_key = ?", (bucket_key,))
+            else:
+                conn.execute("DELETE FROM triage_sync_state")
+            conn.commit()
+        return {"status": "reset"}
+
+    @router.get("/api/triage/items")
+    def list_triage_items(
+        q: str = "",
+        decision: str = "all",
+        category: str = "",
+        source_name: str = "",
+        kind: str = "",
+        download_status: str = "",
+        max_duration: int = 0,
+        date_from: str = "",
+        date_to: str = "",
+        sort: str = "recent",
+        page: int = 1,
+        page_size: int = 48,
+    ) -> Dict[str, Any]:
+        where_sql, params = _build_filter_sql(
+            q=q,
+            decision=decision,
+            category=category,
+            source_name=source_name,
+            kind=kind,
+            download_status=download_status,
+            max_duration=max_duration,
+            date_from=date_from,
+            date_to=date_to,
+        )
+        order_map = {
+            "recent": "id ASC",
+            "newest_pub": "create_time DESC, id ASC",
+            "oldest_pub": "CASE WHEN create_time > 0 THEN create_time ELSE 9999999999 END ASC, id ASC",
+            "shortest": "CASE WHEN duration > 0 THEN duration ELSE 999999 END ASC, id ASC",
+            "most_liked": "digg_count DESC, id ASC",
+        }
+        order_sql = order_map.get(sort, "id ASC")
+        ps = max(12, min(page_size, 200))
+        pg = max(1, page)
+        offset = (pg - 1) * ps
+
+        with db_lock, get_conn() as conn:
+            filtered_total = conn.execute(f"SELECT COUNT(*) FROM triage_items WHERE {where_sql}", params).fetchone()[0]
+            rows = conn.execute(
+                f"""
+                SELECT id, video_key, platform, video_id, url, title, tags, author, author_id,
+                       cover_url, duration, digg_count, create_time, kind, aweme_type,
+                       source_kind, source_name, collects_id, decision, category,
+                       download_status, cleanup_status, output_path, imported_at
+                FROM triage_items
+                WHERE {where_sql}
+                ORDER BY {order_sql}
+                LIMIT ? OFFSET ?
+                """,
+                params + [ps, offset],
+            ).fetchall()
+
+            stat_rows = conn.execute("SELECT decision, COUNT(*) as cnt FROM triage_items GROUP BY decision").fetchall()
+            dec_counts = {r["decision"]: r["cnt"] for r in stat_rows}
+            dl_done = conn.execute("SELECT COUNT(*) FROM triage_items WHERE download_status = 'downloaded'").fetchone()[0]
+            cl_done = conn.execute("SELECT COUNT(*) FROM triage_items WHERE cleanup_status = 'done'").fetchone()[0]
+            dead_cnt = conn.execute("SELECT COUNT(*) FROM triage_items WHERE download_status = 'deleted_or_private' AND cleanup_status != 'done'").fetchone()[0]
+
+            cat_rows = conn.execute(
+                "SELECT name FROM triage_categories ORDER BY sort_order ASC, name ASC"
+            ).fetchall()
+            src_rows = conn.execute(
+                "SELECT DISTINCT source_name FROM triage_items WHERE source_name != '' ORDER BY source_name ASC"
+            ).fetchall()
+            cat_count_rows = conn.execute(
+                "SELECT category, COUNT(*) as cnt FROM triage_items WHERE decision = 'keep' GROUP BY category"
+            ).fetchall()
+
+        cat_counts = {r["category"] or "未分类": r["cnt"] for r in cat_count_rows}
+        sources_list = []
+        seen_src = set()
+        for r in src_rows:
+            for part in re.split(r"\s*·\s*", r["source_name"] or ""):
+                p = part.strip()
+                if p and p not in seen_src:
+                    seen_src.add(p)
+                    sources_list.append(p)
+
+        return {
+            "total": filtered_total,
+            "page": pg,
+            "page_size": ps,
+            "items": [dict(r) for r in rows],
+            "stats": {
+                "all": sum(dec_counts.values()),
+                "pending": dec_counts.get("pending", 0),
+                "keep": dec_counts.get("keep", 0),
+                "delete": dec_counts.get("delete", 0),
+                "downloaded": dl_done,
+                "cleaned": cl_done,
+                "dead": dead_cnt,
+            },
+            "categories": [r["name"] for r in cat_rows],
+            "category_counts": cat_counts,
+            "sources": sources_list,
+        }
+
+    @router.post("/api/triage/mark")
+    def mark_triage_items(req: TriageMarkRequest) -> Dict[str, Any]:
+        if not req.apply_to_filtered and not req.ids:
+            raise HTTPException(status_code=400, detail="请先勾选或筛选要标记的视频")
+        sets = ["updated_at = ?"]
+        vals: List[Any] = [time.time()]
+        if req.decision is not None:
+            if req.decision not in ("pending", "keep", "delete"):
+                raise HTTPException(status_code=400, detail="无效的筛选决定")
+            sets.append("decision = ?")
+            vals.append(req.decision)
+            if req.decision == "delete":
+                sets.append("category = ''")
+        if req.category is not None and req.decision != "delete":
+            clean_cat = normalize_list_folder_name(req.category) if req.category.strip() else ""
+            if clean_cat in ("单视频下载",):
+                clean_cat = req.category.strip()
+            sets.append("category = ?")
+            vals.append(clean_cat)
+
+        with db_lock, get_conn() as conn:
+            if req.category and req.category.strip() and req.decision != "delete":
+                conn.execute(
+                    "INSERT OR IGNORE INTO triage_categories (name, sort_order, source_type) VALUES (?, 50, 'manual')",
+                    (req.category.strip(),),
+                )
+            if req.apply_to_filtered:
+                where_sql, wparams = _build_filter_sql(
+                    q=req.filter_q,
+                    decision=req.filter_decision,
+                    category=req.filter_category,
+                    source_name=req.filter_source,
+                    kind=req.filter_kind,
+                    max_duration=req.filter_max_duration,
+                    date_from=req.filter_date_from,
+                    date_to=req.filter_date_to,
+                )
+                cur = conn.execute(f"UPDATE triage_items SET {', '.join(sets)} WHERE {where_sql}", vals + wparams)
+            else:
+                placeholders = ",".join("?" * len(req.ids))
+                cur = conn.execute(
+                    f"UPDATE triage_items SET {', '.join(sets)} WHERE id IN ({placeholders})",
+                    vals + [int(x) for x in req.ids],
+                )
+            affected = cur.rowcount
+            conn.commit()
+        return {"status": "ok", "updated": affected}
+
+    @router.get("/api/triage/categories")
+    def get_triage_categories() -> List[Dict[str, Any]]:
+        with db_lock, get_conn() as conn:
+            rows = conn.execute("SELECT name, sort_order, source_type FROM triage_categories ORDER BY sort_order ASC, name ASC").fetchall()
+        return [dict(r) for r in rows]
+
+    @router.post("/api/triage/categories")
+    def create_triage_category(req: CategoryCreateRequest) -> Dict[str, Any]:
+        name = re.sub(r'[<>:"/\\|?*\r\n\t]', "_", (req.name or "").strip()).strip(" .")
+        if not name:
+            raise HTTPException(status_code=400, detail="分类文件夹名称不能为空")
+        with db_lock, get_conn() as conn:
+            conn.execute(
+                "INSERT OR IGNORE INTO triage_categories (name, sort_order, source_type) VALUES (?, 20, 'manual')",
+                (name[:50],),
+            )
+            conn.commit()
+        return {"status": "ok", "name": name[:50]}
+
+    @router.delete("/api/triage/categories/{name}")
+    def delete_triage_category(name: str) -> Dict[str, str]:
+        with db_lock, get_conn() as conn:
+            conn.execute("DELETE FROM triage_categories WHERE name = ?", (name,))
+            conn.commit()
+        return {"status": "deleted"}
+
+    @router.get("/api/triage/rules")
+    def get_triage_rules() -> List[Dict[str, Any]]:
+        with db_lock, get_conn() as conn:
+            rows = conn.execute("SELECT * FROM triage_rules ORDER BY id DESC").fetchall()
+        return [dict(r) for r in rows]
+
+    @router.post("/api/triage/rules")
+    def create_triage_rule(req: RuleCreateRequest) -> Dict[str, Any]:
+        kw = (req.keywords or "").strip()
+        cat = (req.category or "").strip()
+        act = req.action if req.action in ("keep", "delete") else "keep"
+        if not kw or (act == "keep" and not cat):
+            raise HTTPException(status_code=400, detail="请填写关键词和目标分类名")
+        with db_lock, get_conn() as conn:
+            if cat:
+                conn.execute("INSERT OR IGNORE INTO triage_categories (name, sort_order, source_type) VALUES (?, 30, 'manual')", (cat[:50],))
+            cur = conn.execute(
+                "INSERT INTO triage_rules (keywords, category, action, enabled) VALUES (?, ?, ?, 1)",
+                (kw, cat[:50], act),
+            )
+            rid = cur.lastrowid
+            conn.commit()
+        return {"status": "ok", "id": rid}
+
+    @router.delete("/api/triage/rules/{rule_id}")
+    def delete_triage_rule(rule_id: int) -> Dict[str, str]:
+        with db_lock, get_conn() as conn:
+            conn.execute("DELETE FROM triage_rules WHERE id = ?", (rule_id,))
+            conn.commit()
+        return {"status": "deleted"}
+
+    @router.post("/api/triage/auto-classify")
+    def auto_classify_triage(req: Optional[AutoClassifyRequest] = None) -> Dict[str, Any]:
+        overwrite = bool(req and req.overwrite)
+        now_ts = time.time()
+        matched_count = 0
+        with db_lock, get_conn() as conn:
+            rules = [dict(r) for r in conn.execute("SELECT * FROM triage_rules WHERE enabled = 1 ORDER BY id DESC").fetchall()]
+            if not rules:
+                return {"status": "no_rules", "matched": 0}
+            parsed_rules = []
+            for r in rules:
+                kws = [k.strip().lower() for k in re.split(r"[,，、/\s|]+", r["keywords"] or "") if k.strip()]
+                if kws:
+                    parsed_rules.append((kws, r["category"], r["action"]))
+            if not parsed_rules:
+                return {"status": "no_rules", "matched": 0}
+
+            where_sql = "1=1" if overwrite else "decision = 'pending'"
+            rows = conn.execute(f"SELECT id, title, tags, author FROM triage_items WHERE {where_sql}").fetchall()
+            updates: List[Tuple[str, str, float, int]] = []
+            for row in rows:
+                hay = f"{row['title'] or ''} {row['tags'] or ''} {row['author'] or ''}".lower()
+                for kws, cat, act in parsed_rules:
+                    if any(k in hay for k in kws):
+                        updates.append((act, "" if act == "delete" else cat, now_ts, row["id"]))
+                        break
+            if updates:
+                conn.executemany("UPDATE triage_items SET decision = ?, category = ?, updated_at = ? WHERE id = ?", updates)
+                matched_count = len(updates)
+                conn.commit()
+        return {"status": "ok", "matched": matched_count}
+
+    @router.post("/api/triage/clear")
+    def clear_triage_items(req: TriageClearRequest) -> Dict[str, Any]:
+        with db_lock, get_conn() as conn:
+            if req.scope == "ids" and req.ids:
+                ph = ",".join("?" * len(req.ids))
+                cur = conn.execute(f"DELETE FROM triage_items WHERE id IN ({ph})", [int(x) for x in req.ids])
+            elif req.scope == "done":
+                cur = conn.execute(
+                    "DELETE FROM triage_items WHERE download_status = 'downloaded' OR cleanup_status = 'done'"
+                )
+            else:
+                cur = conn.execute("DELETE FROM triage_items")
+                conn.execute("DELETE FROM triage_sync_state")
+            deleted = cur.rowcount
+            conn.commit()
+        return {"status": "cleared", "deleted": deleted}
+
+    def _open_cdn_resilient(req: urllib.request.Request, timeout: float = 12.0):
+        try:
+            return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=timeout)
+        except urllib.error.HTTPError:
+            raise
+        except Exception:
+            return urllib.request.build_opener().open(req, timeout=timeout)
+
+    @router.get("/api/triage/cover")
+    def proxy_triage_cover(url: str) -> Response:
+        if not url or not _is_safe_cdn_url(url):
+            raise HTTPException(status_code=400, detail="不支持的图片地址")
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                "Referer": "https://www.douyin.com/",
+            },
+        )
+        try:
+            with _open_cdn_resilient(req, timeout=10) as resp:
+                data = resp.read()
+                ctype = resp.headers.get("Content-Type") or "image/jpeg"
+                return Response(
+                    content=data,
+                    media_type=ctype,
+                    headers={"Cache-Control": "public, max-age=86400"},
+                )
+        except Exception:
+            raise HTTPException(status_code=404, detail="封面加载失败")
+
+    @router.get("/api/triage/proxy-media")
+    def proxy_triage_media(url: str, request: Request) -> Response:
+        if not url or not _is_safe_cdn_url(url):
+            raise HTTPException(status_code=400, detail="不支持的媒体地址")
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            "Referer": "https://www.douyin.com/",
+        }
+        rng = request.headers.get("range")
+        if rng:
+            headers["Range"] = rng
+        req = urllib.request.Request(url, headers=headers)
+        try:
+            resp = _open_cdn_resilient(req, timeout=15)
+            ctype = resp.headers.get("Content-Type") or "video/mp4"
+            out_hdrs: Dict[str, str] = {"Accept-Ranges": "bytes"}
+            for hk in ("Content-Length", "Content-Range"):
+                if resp.headers.get(hk):
+                    out_hdrs[hk] = resp.headers[hk]
+
+            def gen():
+                try:
+                    while True:
+                        chunk = resp.read(256 * 1024)
+                        if not chunk:
+                            break
+                        yield chunk
+                finally:
+                    try:
+                        resp.close()
+                    except Exception:
+                        pass
+
+            return StreamingResponse(gen(), status_code=resp.status, media_type=ctype, headers=out_hdrs)
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"播放流加载失败: {e}")
+
+    @router.get("/api/triage/local-media")
+    def serve_local_triage_media(item_id: int) -> FileResponse:
+        with db_lock, get_conn() as conn:
+            row = conn.execute("SELECT output_path FROM triage_items WHERE id = ?", (item_id,)).fetchone()
+        if not row or not row["output_path"]:
+            raise HTTPException(status_code=404, detail="本地文件不存在")
+        p = Path(row["output_path"])
+        if p.is_file():
+            mt, _ = mimetypes.guess_type(str(p))
+            return FileResponse(str(p), media_type=mt or "video/mp4")
+        raise HTTPException(status_code=404, detail="文件不存在")
+
+    @router.get("/api/triage/preview-stream")
+    def get_triage_preview_stream(item_id: int) -> Dict[str, Any]:
+        with db_lock, get_conn() as conn:
+            row = conn.execute("SELECT * FROM triage_items WHERE id = ?", (item_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="作品不存在")
+        it = dict(row)
+        out_p = it.get("output_path") or ""
+        if out_p and verify_saved_path_ready(out_p):
+            p = Path(out_p)
+            if p.is_file():
+                return {"kind": "video", "stream_url": f"/api/triage/local-media?item_id={item_id}", "title": it["title"], "author": it["author"], "url": it["url"]}
+
+        meta = {}
+        if it.get("meta_json"):
+            try:
+                meta = json.loads(it["meta_json"])
+            except Exception:
+                meta = {}
+
+        if it.get("kind") == "note" and meta.get("image_urls"):
+            return {
+                "kind": "note",
+                "images": [f"/api/triage/cover?url={urllib.parse.quote(u, safe='')}" for u in meta["image_urls"]],
+                "audio_url": f"/api/triage/proxy-media?url={urllib.parse.quote(meta['audio_url'], safe='')}" if meta.get("audio_url") else "",
+                "title": it["title"],
+                "author": it["author"],
+                "url": it["url"],
+            }
+
+        # Try fresh detail first so links aren't expired, fallback to cached candidate, fallback to live browser bridge
+        stream_raw = ""
+        try:
+            det = fetch_douyin_detail(it["url"])
+            if det.get("kind") == "note" and det.get("image_urls"):
+                return {
+                    "kind": "note",
+                    "images": [f"/api/triage/cover?url={urllib.parse.quote(u, safe='')}" for u in det["image_urls"]],
+                    "audio_url": f"/api/triage/proxy-media?url={urllib.parse.quote(det['audio_url'], safe='')}" if det.get("audio_url") else "",
+                    "title": det.get("title") or it["title"],
+                    "author": det.get("uploader") or it["author"],
+                    "url": it["url"],
+                }
+            fmts = det.get("formats") or []
+            if fmts:
+                stream_raw = fmts[0].get("url") or ""
+        except Exception:
+            pass
+
+        if not stream_raw and meta.get("video_candidates"):
+            stream_raw = meta["video_candidates"][0].get("url") or ""
+
+        if not stream_raw and it.get("video_id"):
+            live = request_live_douyin_detail(it["video_id"], timeout=10.0)
+            if live and live.get("video_candidates"):
+                stream_raw = live["video_candidates"][0].get("url") or ""
+
+        if not stream_raw:
+            raise HTTPException(status_code=400, detail="无法获取该作品预览地址（可能已被原博主删除或需要刷新登录）")
+
+        return {
+            "kind": "video",
+            "stream_url": f"/api/triage/proxy-media?url={urllib.parse.quote(stream_raw, safe='')}",
+            "title": it["title"],
+            "author": it["author"],
+            "url": it["url"],
+        }
+
+    @router.get("/api/triage/export-xlsx")
+    def export_triage_xlsx(
+        q: str = "",
+        decision: str = "all",
+        category: str = "",
+        source_name: str = "",
+    ) -> Response:
+        where_sql, params = _build_filter_sql(q=q, decision=decision, category=category, source_name=source_name)
+        with db_lock, get_conn() as conn:
+            rows = conn.execute(
+                f"SELECT * FROM triage_items WHERE {where_sql} ORDER BY id ASC",
+                params,
+            ).fetchall()
+
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "视频整理清单"
+        headers = [
+            "序号(勿改)",
+            "视频ID(勿改)",
+            "整理决定",
+            "分类文件夹",
+            "标题与文案",
+            "标签",
+            "作者",
+            "抖音号或UID",
+            "时长(秒)",
+            "发布时间",
+            "来源",
+            "当前状态",
+            "作品链接",
+        ]
+        ws.append(headers)
+        hdr_fill = PatternFill("solid", fgColor="E0ECFF")
+        hdr_font = Font(bold=True, color="1E293B")
+        for col_idx in range(1, len(headers) + 1):
+            c = ws.cell(row=1, column=col_idx)
+            c.fill = hdr_fill
+            c.font = hdr_font
+            c.alignment = Alignment(vertical="center")
+
+        dec_label_map = {"pending": "待决定", "keep": "有用-下载", "delete": "没用-取消"}
+        for r in rows:
+            pub_str = datetime.fromtimestamp(r["create_time"]).strftime("%Y-%m-%d") if r["create_time"] else ""
+            st_parts = []
+            if r["download_status"] == "downloaded":
+                st_parts.append("已下载")
+            elif r["download_status"] == "deleted_or_private":
+                st_parts.append("原作品失效")
+            elif r["download_status"] == "failed":
+                st_parts.append("下载失败")
+            if r["cleanup_status"] == "done":
+                st_parts.append("抖音已清理")
+            ws.append(
+                [
+                    r["id"],
+                    r["video_id"],
+                    dec_label_map.get(r["decision"], "待决定"),
+                    r["category"] or "",
+                    r["title"] or "",
+                    r["tags"] or "",
+                    r["author"] or "",
+                    r["author_id"] or "",
+                    r["duration"] or 0,
+                    pub_str,
+                    r["source_name"] or "",
+                    " / ".join(st_parts) or "未处理",
+                    r["url"] or "",
+                ]
+            )
+
+        max_row = max(2, len(rows) + 1)
+        dv = DataValidation(type="list", formula1='"待决定,有用-下载,没用-取消"', allow_blank=True)
+        ws.add_data_validation(dv)
+        dv.add(f"C2:C{max_row}")
+        ws.freeze_panes = "A2"
+        widths = [12, 22, 14, 18, 48, 22, 18, 16, 10, 14, 18, 16, 36]
+        for idx, w in enumerate(widths, start=1):
+            col_letter = ws.cell(row=1, column=idx).column_letter
+            ws.column_dimensions[col_letter].width = w
+
+        buf = io.BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+        fname = f"东东视频整理清单_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx"
+        encoded = urllib.parse.quote(fname)
+        return Response(
+            content=buf.getvalue(),
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f"attachment; filename=\"triage.xlsx\"; filename*=UTF-8''{encoded}"},
+        )
+
+    @router.post("/api/triage/import-xlsx")
+    async def import_triage_xlsx(file: UploadFile = File(...)) -> Dict[str, Any]:
+        raw_bytes = await file.read()
+        if not raw_bytes:
+            raise HTTPException(status_code=400, detail="上传文件为空")
+        filename = (file.filename or "").lower()
+
+        rows_data: List[Tuple[Optional[int], str, str, str]] = []
+
+        def _norm_decision(txt: str) -> Optional[str]:
+            v = (txt or "").strip().lower()
+            if not v:
+                return None
+            if any(k in v for k in ("有用", "下载", "保留", "keep", "是", "yes", "1")):
+                return "keep"
+            if any(k in v for k in ("没用", "取消", "不要", "删除", "删", "delete", "del", "drop", "x")):
+                return "delete"
+            if any(k in v for k in ("待", "未", "pending", "0")):
+                return "pending"
+            return None
+
+        if filename.endswith(".csv"):
+            txt = ""
+            for enc in ("utf-8-sig", "utf-8", "gbk", "gb18030"):
+                try:
+                    txt = raw_bytes.decode(enc)
+                    break
+                except Exception:
+                    continue
+            reader = list(csv.reader(io.StringIO(txt)))
+            if len(reader) < 2:
+                raise HTTPException(status_code=400, detail="表格中没有数据行")
+            hdr = [h.strip() for h in reader[0]]
+            idx_id = next((i for i, h in enumerate(hdr) if "序号" in h or h == "id"), -1)
+            idx_vid = next((i for i, h in enumerate(hdr) if "视频ID" in h or "video_id" in h), -1)
+            idx_dec = next((i for i, h in enumerate(hdr) if "决定" in h or "decision" in h), -1)
+            idx_cat = next((i for i, h in enumerate(hdr) if "分类" in h or "category" in h), -1)
+            for row in reader[1:]:
+                tid_v = int(row[idx_id]) if idx_id >= 0 and idx_id < len(row) and str(row[idx_id]).isdigit() else None
+                vid_v = str(row[idx_vid]).strip() if idx_vid >= 0 and idx_vid < len(row) else ""
+                dec_v = _norm_decision(row[idx_dec] if idx_dec >= 0 and idx_dec < len(row) else "")
+                cat_v = str(row[idx_cat]).strip() if idx_cat >= 0 and idx_cat < len(row) else ""
+                if dec_v:
+                    rows_data.append((tid_v, vid_v, dec_v, cat_v))
+        else:
+            try:
+                wb = load_workbook(io.BytesIO(raw_bytes), read_only=True, data_only=True)
+                ws = wb.active
+                all_rows = list(ws.iter_rows(values_only=True))
+                wb.close()
+            except Exception as e:
+                raise HTTPException(status_code=400, detail=f"无法读取 Excel 文件（请确认是 .xlsx 格式）: {e}")
+            if len(all_rows) < 2:
+                raise HTTPException(status_code=400, detail="Excel 表格里没有数据行")
+            hdr = [str(c or "").strip() for c in all_rows[0]]
+            idx_id = next((i for i, h in enumerate(hdr) if "序号" in h or h == "id"), 0)
+            idx_vid = next((i for i, h in enumerate(hdr) if "视频ID" in h or "video_id" in h), 1)
+            idx_dec = next((i for i, h in enumerate(hdr) if "决定" in h or "decision" in h), 2)
+            idx_cat = next((i for i, h in enumerate(hdr) if "分类" in h or "category" in h), 3)
+            for row in all_rows[1:]:
+                if not row:
+                    continue
+                raw_tid = row[idx_id] if idx_id < len(row) else None
+                tid_v = int(raw_tid) if raw_tid is not None and str(raw_tid).strip().isdigit() else None
+                vid_v = str(row[idx_vid] or "").strip() if idx_vid < len(row) else ""
+                dec_v = _norm_decision(str(row[idx_dec] or "") if idx_dec < len(row) else "")
+                cat_v = str(row[idx_cat] or "").strip() if idx_cat < len(row) else ""
+                if dec_v:
+                    rows_data.append((tid_v, vid_v, dec_v, cat_v))
+
+        now_ts = time.time()
+        updated = 0
+        new_cats = set()
+        with db_lock, get_conn() as conn:
+            for tid_v, vid_v, dec_v, cat_v in rows_data:
+                clean_cat = "" if dec_v == "delete" else re.sub(r'[<>:"/\\|?*\r\n\t]', "_", cat_v).strip(" .")[:50]
+                if clean_cat:
+                    new_cats.add(clean_cat)
+                if tid_v is not None:
+                    cur = conn.execute(
+                        "UPDATE triage_items SET decision = ?, category = ?, updated_at = ? WHERE id = ?",
+                        (dec_v, clean_cat, now_ts, tid_v),
+                    )
+                elif vid_v:
+                    cur = conn.execute(
+                        "UPDATE triage_items SET decision = ?, category = ?, updated_at = ? WHERE video_id = ?",
+                        (dec_v, clean_cat, now_ts, vid_v),
+                    )
+                else:
+                    continue
+                updated += cur.rowcount
+            for c in new_cats:
+                conn.execute("INSERT OR IGNORE INTO triage_categories (name, sort_order, source_type) VALUES (?, 40, 'manual')", (c,))
+            conn.commit()
+        return {"status": "ok", "updated": updated}
+
+    def _queue_cleanup_for_triage_rows(
+        conn: Any,
+        rows: List[Dict[str, Any]],
+        do_uncollect: bool,
+        do_unlike: bool,
+    ) -> int:
+        if not (do_uncollect or do_unlike):
+            return 0
+        queued = 0
+        now_ts = time.time()
+        for r in rows:
+            vid = str(r.get("video_id") or "")
+            if not vid:
+                continue
+            exists = conn.execute(
+                "SELECT id FROM cleanup_queue WHERE platform = 'douyin' AND video_id = ? AND status IN ('pending', 'paused')",
+                (vid,),
+            ).fetchone()
+            if exists:
+                continue
+            conn.execute(
+                """
+                INSERT INTO cleanup_queue
+                (task_id, task_item_id, platform, video_id, aweme_type, url, author, title, source_list, collects_id, output_path, do_uncollect, do_unlike, status, created_at)
+                VALUES ('triage_cleanup', NULL, 'douyin', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+                """,
+                (
+                    vid,
+                    int(r.get("aweme_type") or 0),
+                    r.get("url") or "",
+                    r.get("author") or "未知作者",
+                    r.get("title") or "",
+                    r.get("source_name") or "",
+                    r.get("collects_id") or "",
+                    r.get("output_path") or "",
+                    1 if do_uncollect else 0,
+                    1 if do_unlike else 0,
+                    now_ts,
+                ),
+            )
+            conn.execute(
+                "UPDATE triage_items SET cleanup_status = 'queued', updated_at = ? WHERE id = ?",
+                (now_ts, r["id"]),
+            )
+            queued += 1
+        return queued
+
+    @router.post("/api/triage/execute")
+    def execute_triage_plan(req: TriageExecuteRequest) -> Dict[str, Any]:
+        keep_rows: List[Dict[str, Any]] = []
+        delete_rows: List[Dict[str, Any]] = []
+        dead_rows: List[Dict[str, Any]] = []
+
+        with db_lock, get_conn() as conn:
+            if req.download_keep:
+                lim_k = f"LIMIT {int(req.limit_keep)}" if req.limit_keep and req.limit_keep > 0 else ""
+                keep_rows = [
+                    dict(r)
+                    for r in conn.execute(
+                        f"SELECT * FROM triage_items WHERE decision = 'keep' AND download_status NOT IN ('downloaded', 'queued') ORDER BY id ASC {lim_k}"
+                    ).fetchall()
+                ]
+            if req.cleanup_delete_items:
+                lim_d = f"LIMIT {int(req.limit_delete)}" if req.limit_delete and req.limit_delete > 0 else ""
+                delete_rows = [
+                    dict(r)
+                    for r in conn.execute(
+                        f"SELECT * FROM triage_items WHERE decision = 'delete' AND cleanup_status != 'done' ORDER BY id ASC {lim_d}"
+                    ).fetchall()
+                ]
+            if req.cleanup_dead_items:
+                dead_rows = [
+                    dict(r)
+                    for r in conn.execute(
+                        "SELECT * FROM triage_items WHERE download_status = 'deleted_or_private' AND cleanup_status != 'done' ORDER BY id ASC"
+                    ).fetchall()
+                ]
+
+        task_id = ""
+        if keep_rows:
+            batch_items = []
+            triage_ids = []
+            for kr in keep_rows:
+                meta = {}
+                if kr.get("meta_json"):
+                    try:
+                        meta = json.loads(kr["meta_json"])
+                    except Exception:
+                        meta = {}
+                triage_ids.append(kr["id"])
+                batch_items.append(
+                    BatchItem(
+                        url=kr["url"],
+                        video_id=kr["video_id"],
+                        title=kr["title"],
+                        author=kr["author"],
+                        author_id=kr["author_id"],
+                        kind=kr["kind"] or "video",
+                        aweme_type=int(kr.get("aweme_type") or 0),
+                        video_candidates=meta.get("video_candidates"),
+                        image_urls=meta.get("image_urls"),
+                        live_video_urls=meta.get("live_video_urls"),
+                        audio_url=meta.get("audio_url"),
+                        custom_source_list=kr.get("category") or "整理归档",
+                        triage_id=kr["id"],
+                    )
+                )
+            with db_lock, get_conn() as conn:
+                ph = ",".join("?" * len(triage_ids))
+                conn.execute(
+                    f"UPDATE triage_items SET download_status = 'queued', updated_at = ? WHERE id IN ({ph})",
+                    [time.time()] + triage_ids,
+                )
+                conn.commit()
+            res = start_batch_download_fn(
+                BatchDownloadRequest(
+                    items=batch_items,
+                    quality=req.quality or "best",
+                    list_name="整理台批量归档",
+                    uncollect_after=req.uncollect_after_keep,
+                    unlike_after=req.unlike_after_keep,
+                )
+            )
+            task_id = res.get("task_id", "")
+
+        cleanup_queued = 0
+        if delete_rows or dead_rows:
+            all_clean = delete_rows + [dr for dr in dead_rows if dr["id"] not in {x["id"] for x in delete_rows}]
+            with db_lock, get_conn() as conn:
+                cleanup_queued = _queue_cleanup_for_triage_rows(
+                    conn, all_clean, do_uncollect=req.clean_uncollect, do_unlike=req.clean_unlike
+                )
+                conn.commit()
+
+        return {
+            "status": "started",
+            "download_count": len(keep_rows),
+            "task_id": task_id,
+            "cleanup_queued": cleanup_queued,
+        }
+
+    @router.post("/api/triage/cleanup-trial")
+    def start_cleanup_trial(req: TriageCleanupTrialRequest) -> Dict[str, Any]:
+        lim = max(1, min(req.count, 5))
+        with db_lock, get_conn() as conn:
+            rows = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM triage_items WHERE decision = 'delete' AND cleanup_status NOT IN ('done', 'queued') ORDER BY id ASC LIMIT ?",
+                    (lim,),
+                ).fetchall()
+            ]
+            queued = _queue_cleanup_for_triage_rows(conn, rows, do_uncollect=req.clean_uncollect, do_unlike=req.clean_unlike)
+            if queued == 0:
+                cur = conn.execute(
+                    "UPDATE cleanup_queue SET status = 'pending', error = '' WHERE id IN (SELECT id FROM cleanup_queue WHERE status = 'paused' ORDER BY id ASC LIMIT ?)",
+                    (lim,),
+                )
+                queued = cur.rowcount
+            if queued == 0:
+                queued = conn.execute(
+                    "SELECT COUNT(*) FROM (SELECT id FROM cleanup_queue WHERE platform = 'douyin' AND status = 'pending' ORDER BY id ASC LIMIT ?)",
+                    (lim,),
+                ).fetchone()[0]
+            conn.commit()
+        cleanup_paused_state["paused"] = False
+        cleanup_paused_state["reason"] = ""
+        return {"status": "ok", "trial_count": queued}
+
+    @router.post("/api/triage/cleanup-dead")
+    def cleanup_dead_triage_items() -> Dict[str, Any]:
+        with db_lock, get_conn() as conn:
+            rows = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT * FROM triage_items WHERE download_status = 'deleted_or_private' AND cleanup_status != 'done' ORDER BY id ASC"
+                ).fetchall()
+            ]
+            queued = _queue_cleanup_for_triage_rows(conn, rows, do_uncollect=True, do_unlike=True)
+            conn.commit()
+        return {"status": "ok", "queued": queued}
+
+    # --- Theme Wallpaper & Native Folder Picker ---
+    @router.get("/api/theme/current-bg")
+    def get_current_bg() -> FileResponse:
+        for ext in ("jpg", "jpeg", "png", "webp"):
+            custom = DATA_DIR / f"custom_wallpaper.{ext}"
+            if custom.exists():
+                mt, _ = mimetypes.guess_type(str(custom))
+                return FileResponse(str(custom), media_type=mt or "image/jpeg", headers={"Cache-Control": "no-cache"})
+        default_bg = BASE_DIR / "app" / "static" / "assets" / "default_bg.jpg"
+        if default_bg.exists():
+            return FileResponse(str(default_bg), media_type="image/jpeg", headers={"Cache-Control": "public, max-age=3600"})
+        raise HTTPException(status_code=404, detail="背景图未找到")
+
+    @router.post("/api/theme/wallpaper")
+    async def upload_custom_wallpaper(file: UploadFile = File(...)) -> Dict[str, str]:
+        ext = Path(file.filename or "bg.jpg").suffix.lower().lstrip(".")
+        if ext not in ("jpg", "jpeg", "png", "webp"):
+            raise HTTPException(status_code=400, detail="仅支持 JPG / PNG / WebP 图片")
+        raw = await file.read()
+        if len(raw) > 15 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="图片不能超过 15MB")
+        for old_ext in ("jpg", "jpeg", "png", "webp"):
+            (DATA_DIR / f"custom_wallpaper.{old_ext}").unlink(missing_ok=True)
+        target = DATA_DIR / f"custom_wallpaper.{ext}"
+        target.write_bytes(raw)
+        s = load_settings()
+        s["theme_bg_mode"] = "custom"
+        save_settings(s)
+        return {"status": "ok", "url": f"/api/theme/current-bg?t={int(time.time())}"}
+
+    @router.delete("/api/theme/wallpaper")
+    def reset_custom_wallpaper() -> Dict[str, str]:
+        for old_ext in ("jpg", "jpeg", "png", "webp"):
+            (DATA_DIR / f"custom_wallpaper.{old_ext}").unlink(missing_ok=True)
+        s = load_settings()
+        s["theme_bg_mode"] = "anime"
+        save_settings(s)
+        return {"status": "reset", "url": f"/api/theme/current-bg?t={int(time.time())}"}
+
+    @router.post("/api/pick-folder")
+    def pick_folder_native() -> Dict[str, str]:
+        import os
+        import subprocess
+        if os.name != "nt":
+            raise HTTPException(status_code=400, detail="非 Windows 环境请直接输入路径或保留默认目录")
+        s = load_settings()
+        init_dir = str(s.get("download_dir", str(DOWNLOAD_DIR))).replace("'", "''")
+        ps_script = (
+            "Add-Type -AssemblyName System.Windows.Forms; "
+            "$d = New-Object System.Windows.Forms.FolderBrowserDialog; "
+            "$d.Description = '选择视频保存位置（建议选在 D 盘等空间充足的盘）'; "
+            f"if (Test-Path '{init_dir}') {{ $d.SelectedPath = '{init_dir}'; }}; "
+            "$f = New-Object System.Windows.Forms.Form; $f.TopMost = $true; "
+            "if ($d.ShowDialog($f) -eq 'OK') { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; Write-Output $d.SelectedPath }"
+        )
+        try:
+            res = subprocess.run(
+                ["powershell", "-NoProfile", "-STA", "-Command", ps_script],
+                capture_output=True,
+                timeout=120,
+            )
+            chosen = res.stdout.decode("utf-8", errors="ignore").strip()
+            if not chosen:
+                return {"status": "cancelled", "path": ""}
+            Path(chosen).mkdir(parents=True, exist_ok=True)
+            s["download_dir"] = chosen
+            save_settings(s)
+            return {"status": "ok", "path": chosen}
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"打开文件夹选择器失败: {e}")
+
+    # --- Live Extension Bridge (Detail Refresh + Cleanup Poll) ---
+    @router.get("/api/bridge/poll")
+    def poll_extension_bridge(page_url: str = "") -> Dict[str, Any]:
+        touch_extension(page_url)
+        detail_reqs = []
+        for req_id, info in list(pending_detail_requests.items()):
+            if not info.get("dispatched"):
+                info["dispatched"] = True
+                detail_reqs.append({"req_id": req_id, "video_id": info["video_id"], "url": info["url"]})
+            if len(detail_reqs) >= 3:
+                break
+
+        s = load_settings()
+        cleanup_payload: Dict[str, Any] = {
+            "paused": bool(cleanup_paused_state.get("paused")),
+            "reason": cleanup_paused_state.get("reason", ""),
+            "mode": s.get("cleanup_mode", "api"),
+            "delay_min": float(s.get("cleanup_delay_min", 3.0)),
+            "delay_max": float(s.get("cleanup_delay_max", 5.0)),
+            "items": [],
+        }
+        if not cleanup_payload["paused"]:
+            with db_lock, get_conn() as conn:
+                rows = conn.execute(
+                    """
+                    SELECT id, task_id, task_item_id, platform, video_id, aweme_type, url, author, title,
+                           source_list, collects_id, output_path, do_uncollect, do_unlike
+                    FROM cleanup_queue
+                    WHERE platform = 'douyin' AND status = 'pending'
+                    ORDER BY id ASC
+                    LIMIT 1
+                    """
+                ).fetchall()
+                cleanup_payload["items"] = [dict(r) for r in rows]
+
+        return {"ok": True, "detail_requests": detail_reqs, "cleanup": cleanup_payload}
+
+    @router.post("/api/bridge/detail/{req_id}")
+    def submit_bridge_detail(req_id: str, req: BridgeDetailResponse) -> Dict[str, str]:
+        touch_extension()
+        entry = pending_detail_requests.get(req_id)
+        if entry:
+            entry["result"] = req.model_dump()
+            entry["event"].set()
+        return {"status": "ok"}
+
+    return router
