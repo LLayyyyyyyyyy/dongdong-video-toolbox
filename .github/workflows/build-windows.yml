@@ -39,7 +39,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path release -Force | Out-Null
-          & "C:\Program Files (x86)\NSIS\makensis.exe" /DRUNTIME_DIR=build-rt /DOUTFILE=release\installer.exe installer.nsi
+          & "C:\Program Files (x86)\NSIS\makensis.exe" /INPUTCHARSET UTF8 /DRUNTIME_DIR=build-rt /DOUTFILE=release\installer.exe installer.nsi
           Move-Item -Force release\installer.exe "release\东东视频下载工具箱-v2.1-全离线安装程序.exe"
 
       - name: Upload Windows Installer Artifact
