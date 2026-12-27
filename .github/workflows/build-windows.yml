@@ -29,16 +29,18 @@ jobs:
           .\build-rt\python.exe -c "import fastapi, uvicorn, yt_dlp, openpyxl, python_multipart, deno, imageio_ffmpeg, certifi"
 
       - name: Compile native Windows GUI launcher
-        shell: cmd
+        shell: pwsh
         run: |
           windres launcher\resource.rc -O coff -o launcher\resource.res
-          gcc -municode -mwindows -O2 launcher\launcher.c launcher\resource.res -o "东东视频下载工具箱.exe" -lws2_32 -lshell32
+          gcc -municode -mwindows -O2 launcher\launcher.c launcher\resource.res -o dongdong_app.exe -lws2_32 -lshell32
+          Move-Item -Force dongdong_app.exe "东东视频下载工具箱.exe"
 
       - name: Build Windows Offline Installer (.exe)
-        shell: cmd
+        shell: pwsh
         run: |
-          if not exist release mkdir release
-          "C:\Program Files (x86)\NSIS\makensis.exe" /DRUNTIME_DIR=build-rt /DOUTFILE=release\东东视频下载工具箱-v2.1-全离线安装程序.exe installer.nsi
+          New-Item -ItemType Directory -Path release -Force | Out-Null
+          & "C:\Program Files (x86)\NSIS\makensis.exe" /DRUNTIME_DIR=build-rt /DOUTFILE=release\installer.exe installer.nsi
+          Move-Item -Force release\installer.exe "release\东东视频下载工具箱-v2.1-全离线安装程序.exe"
 
       - name: Upload Windows Installer Artifact
         uses: actions/upload-artifact@v4
