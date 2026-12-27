@@ -86,18 +86,18 @@ Section "${APP_NAME} v2.1（全离线内置完整运行环境）" SecMain
     File "README.md"
 
     SetOutPath "$INSTDIR\app"
-    File /r /x __pycache__ /x *.pyc /x *.pyo "app/*"
+    File /r /x __pycache__ /x *.pyc /x *.pyo "app\*"
 
     SetOutPath "$INSTDIR\browser-extension"
-    File /r "browser-extension/*"
+    File /r "browser-extension\*"
 
     SetOutPath "$INSTDIR\launcher"
-    File "launcher/bootstrap.ps1"
-    File "launcher/launcher.c"
-    File "launcher/resource.rc"
+    File "launcher\bootstrap.ps1"
+    File "launcher\launcher.c"
+    File "launcher\resource.rc"
 
     SetOutPath "$INSTDIR\runtime"
-    File /r /x __pycache__ /x *.pyc "${RUNTIME_DIR}/*"
+    File /r /x __pycache__ /x *.pyc "${RUNTIME_DIR}\*"
 
     CreateDirectory "$INSTDIR\data"
     CreateDirectory "$INSTDIR\data\cookies"
