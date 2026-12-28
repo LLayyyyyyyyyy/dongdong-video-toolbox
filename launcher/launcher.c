@@ -112,11 +112,21 @@ static int is_server_alive(void) {
     const char *req = "GET /api/health HTTP/1.0\r\nHost: 127.0.0.1:8765\r\nConnection: close\r\n\r\n";
     send(s, req, (int)strlen(req), 0);
 
-    char buf[1024];
-    int n = recv(s, buf, sizeof(buf) - 1, 0);
+    char buf[2048];
+    int total = 0;
+    while (total < (int)sizeof(buf) - 1) {
+        int n = recv(s, buf + total, (int)sizeof(buf) - 1 - total, 0);
+        if (n <= 0) break;
+        total += n;
+        buf[total] = '\0';
+        if (strstr(buf, "200 OK") != NULL && strstr(buf, "\"ok\"") != NULL) {
+            closesocket(s);
+            return 1;
+        }
+    }
     closesocket(s);
-    if (n <= 0) return 0;
-    buf[n] = '\0';
+    if (total <= 0) return 0;
+    buf[total] = '\0';
     return (strstr(buf, "200 OK") != NULL && strstr(buf, "\"ok\"") != NULL);
 }
 
