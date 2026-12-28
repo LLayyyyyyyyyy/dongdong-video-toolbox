@@ -977,9 +977,13 @@
           <span class="hotkey-hint">⌨️ 快捷键：<b>Space</b> 试看 · <b>A</b> 有用 · <b>D</b> 没用 · <b>1~9</b> 秒进前9个分类 · <b>← / →</b> 切换</span>
           <div class="btn-group">
             <span id="pager-info">共 0 条</span>
+            <button class="btn btn-soft btn-xs" onclick="goToPage(1)">首页</button>
             <button class="btn btn-soft btn-xs" onclick="turnPage(-1)">◀ 上一页</button>
             <span id="pager-num">第 1 页</span>
+            <input id="jump-page-input-top" type="number" min="1" value="1" title="输入页码后回车或点跳转" onkeydown="if(event.key==='Enter') jumpToPage('top')" style="width:64px;padding:4px 6px;text-align:center;" />
+            <button class="btn btn-soft btn-xs" onclick="jumpToPage('top')">跳转</button>
             <button class="btn btn-soft btn-xs" onclick="turnPage(1)">下一页 ▶</button>
+            <button class="btn btn-soft btn-xs" onclick="goToLastPage()">末页</button>
           </div>
         </div>
       </div>
@@ -991,10 +995,12 @@
       <div class="glass-card pager" style="margin-top:14px;">
         <span id="pager-info-bottom">共 0 条</span>
         <div class="btn-group">
+          <button class="btn btn-soft btn-xs" onclick="goToPage(1)">首页</button>
           <button class="btn btn-soft btn-xs" onclick="turnPage(-1)">◀ 上一页</button>
-          <input id="jump-page-input" type="number" min="1" value="1" style="width:68px;padding:4px 7px;text-align:center;" />
-          <button class="btn btn-soft btn-xs" onclick="jumpToPage()">跳转</button>
+          <input id="jump-page-input" type="number" min="1" value="1" title="输入页码后回车或点跳转" onkeydown="if(event.key==='Enter') jumpToPage('bottom')" style="width:68px;padding:4px 7px;text-align:center;" />
+          <button class="btn btn-soft btn-xs" onclick="jumpToPage('bottom')">跳转</button>
           <button class="btn btn-soft btn-xs" onclick="turnPage(1)">下一页 ▶</button>
+          <button class="btn btn-soft btn-xs" onclick="goToLastPage()">末页</button>
         </div>
       </div>
     </section>
@@ -1666,27 +1672,42 @@
       $('pager-info').textContent = info;
       $('pager-info-bottom').textContent = info;
       $('pager-num').textContent = `第 ${triageState.page} / ${maxPage} 页`;
-      $('jump-page-input').value = String(triageState.page);
+      if ($('jump-page-input-top')) {
+        $('jump-page-input-top').value = String(triageState.page);
+        $('jump-page-input-top').max = String(maxPage);
+      }
+      if ($('jump-page-input')) {
+        $('jump-page-input').value = String(triageState.page);
+        $('jump-page-input').max = String(maxPage);
+      }
       $('selected-count').textContent = String(triageState.selectedIds.size);
+    }
+
+    function goToPage(target) {
+      const maxPage = Math.max(1, Math.ceil((triageState.total || 0) / triageState.page_size));
+      const next = Math.max(1, Math.min(maxPage, parseInt(target || '1', 10) || 1));
+      triageState.page = next;
+      triageState.focusedIndex = -1;
+      loadTriageItems();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function goToLastPage() {
+      const maxPage = Math.max(1, Math.ceil((triageState.total || 0) / triageState.page_size));
+      goToPage(maxPage);
     }
 
     function turnPage(delta) {
       const maxPage = Math.max(1, Math.ceil((triageState.total || 0) / triageState.page_size));
       const next = Math.max(1, Math.min(maxPage, triageState.page + delta));
       if (next !== triageState.page) {
-        triageState.page = next;
-        triageState.focusedIndex = -1;
-        loadTriageItems();
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        goToPage(next);
       }
     }
 
-    function jumpToPage() {
-      const maxPage = Math.max(1, Math.ceil((triageState.total || 0) / triageState.page_size));
-      const v = Math.max(1, Math.min(maxPage, parseInt($('jump-page-input').value || '1', 10)));
-      triageState.page = v;
-      triageState.focusedIndex = -1;
-      loadTriageItems();
+    function jumpToPage(source = 'bottom') {
+      const el = source === 'top' ? $('jump-page-input-top') : $('jump-page-input');
+      goToPage(el ? el.value : 1);
     }
 
     function renderTriageGrid() {
