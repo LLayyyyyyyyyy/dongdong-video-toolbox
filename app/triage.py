@@ -736,6 +736,133 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
             return FileResponse(str(p), media_type=mt or "video/mp4")
         raise HTTPException(status_code=404, detail="文件不存在")
 
+    def _find_ffmpeg_bin() -> str:
+        import shutil
+        fn = deps.get("get_ffmpeg_path")
+        if callable(fn):
+            try:
+                p = fn()
+                if p:
+                    return str(p)
+            except Exception:
+                pass
+        sys_ff = shutil.which("ffmpeg")
+        if sys_ff:
+            return sys_ff
+        try:
+            import imageio_ffmpeg
+            return imageio_ffmpeg.get_ffmpeg_exe() or ""
+        except Exception:
+            return ""
+
+    @router.get("/api/triage/thumb-file/{vid}/{idx}")
+    def serve_triage_thumb_file(vid: str, idx: str) -> FileResponse:
+        safe_vid = re.sub(r"[^0-9A-Za-z_-]", "", vid or "")[:64]
+        if not safe_vid or idx not in ("0.jpg", "1.jpg", "2.jpg"):
+            raise HTTPException(status_code=400, detail="无效缩略图路径")
+        fp = DATA_DIR / "thumbs" / safe_vid / idx
+        if not fp.is_file() or fp.stat().st_size == 0:
+            raise HTTPException(status_code=404, detail="缩略图不存在")
+        return FileResponse(
+            str(fp),
+            media_type="image/jpeg",
+            headers={"Cache-Control": "public, max-age=604800"},
+        )
+
+    @router.get("/api/triage/thumbs")
+    def get_triage_thumbs(item_id: int) -> Dict[str, Any]:
+        import subprocess
+        with db_lock, get_conn() as conn:
+            row = conn.execute("SELECT * FROM triage_items WHERE id = ?", (item_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="作品不存在")
+        it = dict(row)
+        vid = re.sub(r"[^0-9A-Za-z_-]", "", str(it.get("video_id") or item_id))[:64] or str(item_id)
+        cover_url = it.get("cover_url") or ""
+        cover_proxy = f"/api/triage/cover?url={urllib.parse.quote(cover_url, safe='')}" if cover_url else ""
+
+        meta: Dict[str, Any] = {}
+        if it.get("meta_json"):
+            try:
+                meta = json.loads(it["meta_json"])
+            except Exception:
+                meta = {}
+
+        # Image-post (图文): pick first / middle / last image
+        if it.get("kind") == "note" and meta.get("image_urls"):
+            imgs = [str(u) for u in meta["image_urls"] if u]
+            if imgs:
+                idxs = [0, len(imgs) // 2, len(imgs) - 1]
+                picked: List[str] = []
+                for k in idxs:
+                    u = imgs[k]
+                    pu = f"/api/triage/cover?url={urllib.parse.quote(u, safe='')}"
+                    if pu not in picked:
+                        picked.append(pu)
+                return {"frames": picked, "source": "note"}
+
+        thumb_dir = DATA_DIR / "thumbs" / vid
+        cached = [thumb_dir / f"{i}.jpg" for i in range(3)]
+        if all(p.is_file() and p.stat().st_size > 100 for p in cached):
+            return {
+                "frames": [f"/api/triage/thumb-file/{vid}/{i}.jpg" for i in range(3)],
+                "source": "cache",
+            }
+
+        # Pick local file first, else cached direct stream URL (do NOT hit Douyin API here to avoid rate limit)
+        src = ""
+        is_local = False
+        out_p = it.get("output_path") or ""
+        if out_p and verify_saved_path_ready(out_p) and Path(out_p).is_file():
+            src = str(out_p)
+            is_local = True
+        elif meta.get("video_candidates"):
+            cand = str(meta["video_candidates"][0].get("url") or "")
+            if cand.startswith(("http://", "https://")) and _is_safe_cdn_url(cand):
+                src = cand
+
+        ff = _find_ffmpeg_bin()
+        if src and ff:
+            dur = float(it.get("duration") or 0)
+            if dur >= 3:
+                times = [max(0.3, round(dur * 0.05, 2)), round(dur * 0.50, 2), max(0.5, round(dur * 0.90, 2))]
+            elif dur > 0:
+                times = [0.1, round(dur * 0.5, 2), max(0.2, round(dur * 0.85, 2))]
+            else:
+                times = [0.5, 3.0, 6.0]
+
+            thumb_dir.mkdir(parents=True, exist_ok=True)
+            out_frames: List[str] = []
+            for i, ts in enumerate(times):
+                dst = thumb_dir / f"{i}.jpg"
+                if dst.is_file() and dst.stat().st_size > 100:
+                    out_frames.append(f"/api/triage/thumb-file/{vid}/{i}.jpg")
+                    continue
+                cmd = [ff, "-hide_banner", "-loglevel", "error", "-y"]
+                if not is_local:
+                    cmd += [
+                        "-headers",
+                        "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36\r\nReferer: https://www.douyin.com/\r\n",
+                    ]
+                cmd += [
+                    "-ss", str(ts),
+                    "-i", src,
+                    "-frames:v", "1",
+                    "-vf", "scale=320:-2",
+                    "-q:v", "6",
+                    str(dst),
+                ]
+                try:
+                    subprocess.run(cmd, timeout=12, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+                except Exception:
+                    pass
+                if dst.is_file() and dst.stat().st_size > 100:
+                    out_frames.append(f"/api/triage/thumb-file/{vid}/{i}.jpg")
+            if out_frames:
+                return {"frames": out_frames, "source": "ffmpeg"}
+
+        return {"frames": [cover_proxy] if cover_proxy else [], "source": "cover" if cover_proxy else "none"}
+
     @router.get("/api/triage/preview-stream")
     def get_triage_preview_stream(item_id: int) -> Dict[str, Any]:
         with db_lock, get_conn() as conn:
