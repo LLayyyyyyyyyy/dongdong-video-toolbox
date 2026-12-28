@@ -1997,6 +1997,19 @@
         if (listRes.expectedTotal > 0) triageSyncTotalHint = listRes.expectedTotal;
       }
 
+      // Ensure any items already captured in this tab (e.g. before rate limit) are always synced to triage workbench
+      if (liveCtx.bucket.itemsMap.size > 0 && triageStreamBuffer.length === 0) {
+        for (const it of liveCtx.bucket.itemsMap.values()) {
+          triageStreamBuffer.push({
+            ...it,
+            source_kind: liveCtx.listKind || "favorite",
+            source_name: (liveCtx.bucket.label || "我的喜欢").replace(/^收藏夹:\s*/, ""),
+            collects_id: liveCtx.collectsId || "",
+          });
+        }
+        triageSyncFetchedCount = Math.max(triageSyncFetchedCount, liveCtx.bucket.itemsMap.size);
+      }
+
       // Fallback to DOM visible cards if API yielded zero items
       if (!liveCtx.bucket.itemsMap.size) {
         scanVisibleDomCards(liveCtx.bucket);
