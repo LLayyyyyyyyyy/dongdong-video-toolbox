@@ -897,7 +897,15 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
                     str(dst),
                 ]
                 try:
-                    subprocess.run(cmd, timeout=12, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+                    cf = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                    subprocess.run(
+                        cmd,
+                        timeout=12,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        check=False,
+                        creationflags=cf,
+                    )
                 except Exception:
                     pass
                 if dst.is_file() and dst.stat().st_size > 100:
