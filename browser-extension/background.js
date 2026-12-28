@@ -434,3 +434,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   })();
   return true;
 });
+
+async function sendBackgroundHeartbeat() {
+  try {
+    await apiJson("/api/extension/ping?page_url=service_worker", { method: "POST" });
+  } catch {}
+}
+
+sendBackgroundHeartbeat();
+setInterval(sendBackgroundHeartbeat, 15000);
+chrome.runtime.onStartup.addListener(sendBackgroundHeartbeat);
+chrome.runtime.onInstalled.addListener(sendBackgroundHeartbeat);

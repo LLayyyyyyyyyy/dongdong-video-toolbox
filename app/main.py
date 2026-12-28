@@ -2429,7 +2429,7 @@ def run_download_task(task_id: str, req: DownloadRequest) -> None:
 def health() -> Dict[str, Any]:
     s = load_settings()
     last_seen = float(extension_heartbeat.get("last_seen", 0.0))
-    ext_ok = (time.time() - last_seen) < 25.0 if last_seen > 0 else False
+    ext_ok = (time.time() - last_seen) < 120.0 if last_seen > 0 else False
     return {
         "ok": True,
         "app_name": "东东视频下载工具箱",
