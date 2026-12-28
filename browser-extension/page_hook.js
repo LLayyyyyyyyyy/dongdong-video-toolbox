@@ -141,10 +141,6 @@
 
   function isRiskOrCaptcha(status, json, text) {
     if (status === 403 || status === 429) return "HTTP " + status + " 风控/限流";
-    const t = String(text || "").toLowerCase();
-    if (t.includes("captcha") || t.includes("verify_check") || t.includes("baxia") || t.includes("<html")) {
-      return "触发抖音验证码或网页校验";
-    }
     if (json && typeof json === "object") {
       const sc = Number(json.status_code);
       if ([8, 2154, 10000, 3002060, 2096].includes(sc)) {
@@ -153,6 +149,11 @@
       if (json.verify_data || json.vc_type) {
         return "触发抖音安全验证";
       }
+      return "";
+    }
+    const t = String(text || "").toLowerCase();
+    if (t.includes("captcha") || t.includes("verify_check") || t.includes("baxia") || t.includes("<html")) {
+      return "触发抖音验证码或网页校验";
     }
     return "";
   }
