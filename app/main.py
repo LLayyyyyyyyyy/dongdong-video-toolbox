@@ -2463,14 +2463,14 @@ DOUYIN_PROFILE_DIR = DATA_DIR / "douyin_profile"
 
 def _find_chromium_binary() -> str:
     if os.name == "nt":
-        for env_key in ("PROGRAMFILES(X86)", "PROGRAMFILES", "LOCALAPPDATA"):
-            base = os.environ.get(env_key, "")
-            if not base:
-                continue
-            for rel in (
-                r"Microsoft\Edge\Application\msedge.exe",
-                r"Google\Chrome\Application\chrome.exe",
-            ):
+        for rel in (
+            r"Google\Chrome\Application\chrome.exe",
+            r"Microsoft\Edge\Application\msedge.exe",
+        ):
+            for env_key in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+                base = os.environ.get(env_key, "")
+                if not base:
+                    continue
                 cand = os.path.join(base, rel)
                 if os.path.isfile(cand):
                     return cand
