@@ -2,11 +2,14 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <iphlpapi.h>
+#include <psapi.h>
 #include <shellapi.h>
 #include <wchar.h>
 #include <string.h>
 
-#define APP_TITLE_W L"东东视频下载工具箱 v2.5"
+#define APP_TITLE_W L"东东视频下载工具箱 v2.5.1"
+#define APP_PORT 8765
 
 static int dir_exists_w(const wchar_t *path) {
     DWORD a = GetFileAttributesW(path);
@@ -77,31 +80,42 @@ static void read_log_snippet_w(const wchar_t *logPath, wchar_t *outBuf, size_t m
 static int is_port_in_use(void) {
     SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (s == INVALID_SOCKET) return 0;
-    DWORD timeoutMs = 250;
+    DWORD timeoutMs = 400;
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeoutMs, sizeof(timeoutMs));
     setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&timeoutMs, sizeof(timeoutMs));
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
-    addr.sin_port = htons(8765);
+    addr.sin_port = htons(APP_PORT);
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     int connected = (connect(s, (struct sockaddr *)&addr, sizeof(addr)) == 0);
     closesocket(s);
     return connected;
 }
 
-static int is_server_alive(void) {
+static int response_is_dongdong_health(const char *buf) {
+    if (!buf) return 0;
+    int is200 = (strstr(buf, "200 OK") != NULL || strstr(buf, "200 ok") != NULL || strstr(buf, "HTTP/1.1 200") != NULL || strstr(buf, "HTTP/1.0 200") != NULL);
+    if (!is200) return 0;
+    return (
+        strstr(buf, "\"ok\"") != NULL ||
+        strstr(buf, "\"app_name\"") != NULL ||
+        strstr(buf, "dongdong") != NULL ||
+        strstr(buf, "DongDong") != NULL
+    );
+}
+
+static int is_server_alive_once(DWORD timeoutMs) {
     SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (s == INVALID_SOCKET) return 0;
 
-    DWORD timeoutMs = 450;
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, (const char *)&timeoutMs, sizeof(timeoutMs));
     setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, (const char *)&timeoutMs, sizeof(timeoutMs));
 
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
-    addr.sin_port = htons(8765);
+    addr.sin_port = htons(APP_PORT);
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
 
     if (connect(s, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
@@ -112,14 +126,14 @@ static int is_server_alive(void) {
     const char *req = "GET /api/health HTTP/1.0\r\nHost: 127.0.0.1:8765\r\nConnection: close\r\n\r\n";
     send(s, req, (int)strlen(req), 0);
 
-    char buf[2048];
+    char buf[4096];
     int total = 0;
     while (total < (int)sizeof(buf) - 1) {
         int n = recv(s, buf + total, (int)sizeof(buf) - 1 - total, 0);
         if (n <= 0) break;
         total += n;
         buf[total] = '\0';
-        if (strstr(buf, "200 OK") != NULL && strstr(buf, "\"ok\"") != NULL) {
+        if (response_is_dongdong_health(buf)) {
             closesocket(s);
             return 1;
         }
@@ -127,7 +141,83 @@ static int is_server_alive(void) {
     closesocket(s);
     if (total <= 0) return 0;
     buf[total] = '\0';
-    return (strstr(buf, "200 OK") != NULL && strstr(buf, "\"ok\"") != NULL);
+    return response_is_dongdong_health(buf);
+}
+
+static int is_server_alive(void) {
+    return is_server_alive_once(1200);
+}
+
+static int is_server_alive_retry(int attempts, DWORD gapMs) {
+    for (int i = 0; i < attempts; i++) {
+        if (is_server_alive_once(1200)) return 1;
+        if (i + 1 < attempts) Sleep(gapMs);
+    }
+    return 0;
+}
+
+static DWORD find_pid_on_port(int port) {
+    DWORD size = 0;
+    if (GetExtendedTcpTable(NULL, &size, FALSE, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0) != ERROR_INSUFFICIENT_BUFFER) {
+        return 0;
+    }
+    if (size == 0) return 0;
+    PMIB_TCPTABLE_OWNER_PID table = (PMIB_TCPTABLE_OWNER_PID)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size);
+    if (!table) return 0;
+    DWORD pid = 0;
+    if (GetExtendedTcpTable(table, &size, FALSE, AF_INET, TCP_TABLE_OWNER_PID_LISTENER, 0) == NO_ERROR) {
+        for (DWORD i = 0; i < table->dwNumEntries; i++) {
+            if (ntohs((u_short)table->table[i].dwLocalPort) == (u_short)port) {
+                pid = table->table[i].dwOwningPid;
+                break;
+            }
+        }
+    }
+    HeapFree(GetProcessHeap(), 0, table);
+    return pid;
+}
+
+static int get_process_image_path(DWORD pid, wchar_t *outPath, DWORD maxChars) {
+    if (!pid || !outPath || maxChars == 0) return 0;
+    outPath[0] = L'\0';
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!h) return 0;
+    DWORD len = maxChars;
+    BOOL ok = QueryFullProcessImageNameW(h, 0, outPath, &len);
+    CloseHandle(h);
+    return ok ? 1 : 0;
+}
+
+static const wchar_t *path_basename_w(const wchar_t *path) {
+    if (!path || !path[0]) return L"未知进程";
+    const wchar_t *slash = wcsrchr(path, L'\\');
+    return slash ? (slash + 1) : path;
+}
+
+static int is_our_process_path(const wchar_t *procPath, const wchar_t *exeDir) {
+    if (!procPath || !procPath[0] || !exeDir || !exeDir[0]) return 0;
+    size_t dlen = wcslen(exeDir);
+    if (_wcsnicmp(procPath, exeDir, dlen) == 0 && (procPath[dlen] == L'\\' || procPath[dlen] == L'\0')) {
+        return 1;
+    }
+    return 0;
+}
+
+static int terminate_pid_and_wait_port(DWORD pid) {
+    if (!pid || pid == GetCurrentProcessId()) return 0;
+    HANDLE h = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pid);
+    if (!h) return 0;
+    BOOL ok = TerminateProcess(h, 0);
+    if (ok) {
+        WaitForSingleObject(h, 3000);
+    }
+    CloseHandle(h);
+    if (!ok) return 0;
+    for (int i = 0; i < 20; i++) {
+        if (!is_port_in_use()) return 1;
+        Sleep(150);
+    }
+    return !is_port_in_use();
 }
 
 static void open_app_window(const wchar_t *url) {
@@ -236,7 +326,7 @@ static int run_bootstrap(const wchar_t *exeDir, const wchar_t *exePath) {
         _snwprintf(
             msg,
             1199,
-            L"当前路径未包含内置离线环境 runtime\\，且缺失安装脚本 launcher\\bootstrap.ps1。\n\n当前程序路径：\n%ls\n\n请重新运行【东东视频下载工具箱-v2.1-全离线安装程序.exe】进行修复安装。",
+            L"当前路径未包含内置离线环境 runtime\\，且缺失安装脚本 launcher\\bootstrap.ps1。\n\n当前程序路径：\n%ls\n\n请重新运行【东东视频下载工具箱-v2.5.1-全离线安装程序.exe】进行修复安装。",
             exePath
         );
         MessageBoxW(NULL, msg, APP_TITLE_W, MB_OK | MB_ICONERROR);
@@ -264,7 +354,7 @@ static int run_bootstrap(const wchar_t *exeDir, const wchar_t *exePath) {
         _snwprintf(
             msg,
             1023,
-            L"无法启动 PowerShell 补齐环境。\n\n当前程序路径：\n%ls\n\n建议直接下载【东东视频下载工具箱-v2.1-全离线安装程序.exe】免网安装。",
+            L"无法启动 PowerShell 补齐环境。\n\n当前程序路径：\n%ls\n\n建议直接下载【东东视频下载工具箱-v2.5.1-全离线安装程序.exe】免网安装。",
             exePath
         );
         MessageBoxW(NULL, msg, APP_TITLE_W, MB_OK | MB_ICONERROR);
@@ -306,15 +396,76 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR pCmdLine, int nCmdSh
     }
 
     if (is_port_in_use()) {
-        MessageBoxW(
-            NULL,
-            L"本地端口 8765 已被电脑上另一个非本软件的进程占用。\n请关闭占用 8765 端口的程序后重新双击打开。",
-            APP_TITLE_W,
-            MB_OK | MB_ICONWARNING
-        );
-        if (hMutex) CloseHandle(hMutex);
-        WSACleanup();
-        return 1;
+        // Give a briefly busy toolbox server two extra chances before treating port 8765 as stuck
+        if (is_server_alive_retry(2, 400)) {
+            open_app_window(L"http://127.0.0.1:8765");
+            if (hMutex) CloseHandle(hMutex);
+            WSACleanup();
+            return 0;
+        }
+
+        DWORD ownerPid = find_pid_on_port(APP_PORT);
+        wchar_t ownerPath[MAX_PATH] = {0};
+        if (ownerPid != 0) {
+            get_process_image_path(ownerPid, ownerPath, MAX_PATH);
+        }
+
+        // If owned by our own installation directory (hung or old server), restart cleanly without bothering the user
+        if (ownerPid != 0 && is_our_process_path(ownerPath, exeDir)) {
+            if (!terminate_pid_and_wait_port(ownerPid)) {
+                wchar_t msg[1024] = {0};
+                _snwprintf(
+                    msg,
+                    1023,
+                    L"检测到本软件残留后台进程（PID: %lu）无响应，但未能自动结束。\n\n请在任务管理器中结束 pythonw.exe / python.exe 后重新双击打开。",
+                    (unsigned long)ownerPid
+                );
+                MessageBoxW(NULL, msg, APP_TITLE_W, MB_OK | MB_ICONWARNING);
+                if (hMutex) CloseHandle(hMutex);
+                WSACleanup();
+                return 1;
+            }
+        } else {
+            const wchar_t *baseName = ownerPath[0] ? path_basename_w(ownerPath) : L"未知进程";
+            wchar_t msg[1400] = {0};
+            if (ownerPid != 0) {
+                _snwprintf(
+                    msg,
+                    1399,
+                    L"本地端口 8765 仍被以下后台进程占用：\n\n进程：%ls（PID: %lu）\n路径：%ls\n\n这通常是之前关闭的旧网页版工具箱仍在后台运行。\n是否自动结束该进程并立即启动东东视频下载工具箱？",
+                    baseName,
+                    (unsigned long)ownerPid,
+                    ownerPath[0] ? ownerPath : L"（无权限读取路径）"
+                );
+                int ans = MessageBoxW(NULL, msg, APP_TITLE_W, MB_YESNO | MB_ICONQUESTION);
+                if (ans != IDYES) {
+                    if (hMutex) CloseHandle(hMutex);
+                    WSACleanup();
+                    return 1;
+                }
+                if (!terminate_pid_and_wait_port(ownerPid)) {
+                    MessageBoxW(
+                        NULL,
+                        L"未能自动结束占用 8765 端口的进程（可能权限不足）。\n请右键以管理员身份运行本工具箱，或在任务管理器中手动结束该进程后重试。",
+                        APP_TITLE_W,
+                        MB_OK | MB_ICONWARNING
+                    );
+                    if (hMutex) CloseHandle(hMutex);
+                    WSACleanup();
+                    return 1;
+                }
+            } else {
+                MessageBoxW(
+                    NULL,
+                    L"本地端口 8765 已被占用，但当前无法识别占用进程。\n请关闭旧版网页工具箱或右键以管理员身份重新双击打开。",
+                    APP_TITLE_W,
+                    MB_OK | MB_ICONWARNING
+                );
+                if (hMutex) CloseHandle(hMutex);
+                WSACleanup();
+                return 1;
+            }
+        }
     }
 
     wchar_t dataDir[MAX_PATH] = {0};
@@ -357,7 +508,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR pCmdLine, int nCmdSh
             _snwprintf(
                 msg,
                 2047,
-                L"内置离线环境校验未通过（实际为本地组件异常或被安全软件拦截）。\n\n当前程序路径：\n%ls\n\n详细诊断 (data\\dep_check.log)：\n%ls\n\n请重新运行【东东视频下载工具箱-v2.1-全离线安装程序.exe】修复。",
+                L"内置离线环境校验未通过（实际为本地组件异常或被安全软件拦截）。\n\n当前程序路径：\n%ls\n\n详细诊断 (data\\dep_check.log)：\n%ls\n\n请重新运行【东东视频下载工具箱-v2.5.1-全离线安装程序.exe】修复。",
                 exePath,
                 snip
             );
@@ -377,7 +528,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR pCmdLine, int nCmdSh
             _snwprintf(
                 msg,
                 2047,
-                L"当前目录缺少离线 runtime 环境，在线补齐也未能完成。\n\n当前程序路径：\n%ls\n\n建议直接运行【东东视频下载工具箱-v2.1-全离线安装程序.exe】或解压【v2.1 全离线便携版.zip】免网使用。\n\n日志摘要：\n%ls",
+                L"当前目录缺少离线 runtime 环境，在线补齐也未能完成。\n\n当前程序路径：\n%ls\n\n建议直接运行【东东视频下载工具箱-v2.5.1-全离线安装程序.exe】或解压【v2.5.1 全离线便携版.zip】免网使用。\n\n日志摘要：\n%ls",
                 exePath,
                 snip
             );

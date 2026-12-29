@@ -32,7 +32,7 @@ jobs:
         shell: pwsh
         run: |
           windres launcher\resource.rc -O coff -o launcher\resource.res
-          gcc -municode -mwindows -O2 launcher\launcher.c launcher\resource.res -o dongdong_app.exe -lws2_32 -lshell32
+          gcc -municode -mwindows -O2 launcher\launcher.c launcher\resource.res -o dongdong_app.exe -liphlpapi -lws2_32 -lshell32
           Move-Item -Force dongdong_app.exe "东东视频下载工具箱.exe"
 
       - name: Build Windows Offline Installer (.exe)
