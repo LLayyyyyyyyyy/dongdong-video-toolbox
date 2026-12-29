@@ -6,13 +6,13 @@ SetCompressorDictSize 32
 !include "MUI2.nsh"
 
 !define APP_NAME "东东视频下载工具箱"
-!define APP_VERSION "2.4.0"
+!define APP_VERSION "2.5.0"
 !define APP_EXE "东东视频下载工具箱.exe"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\DongDongToolbox"
 
-Name "${APP_NAME} v2.4"
+Name "${APP_NAME} v2.5"
 !ifndef OUTFILE
-  !define OUTFILE "/home/antigravity/东东视频下载工具箱-v2.4-全离线安装程序.exe"
+  !define OUTFILE "/home/antigravity/东东视频下载工具箱-v2.5-全离线安装程序.exe"
 !endif
 !ifndef RUNTIME_DIR
   !define RUNTIME_DIR "/tmp/win_stage/runtime"
@@ -25,9 +25,9 @@ RequestExecutionLevel user
 !define MUI_ICON "app/static/assets/app.ico"
 !define MUI_UNICON "app/static/assets/app.ico"
 !define MUI_ABORTWARNING
-!define MUI_WELCOMEPAGE_TEXT "欢迎安装 ${APP_NAME} v2.4 全离线版！$\r$\n$\r$\n1. 全离线内置独立环境（Python 3.12 + FFmpeg + Deno + 全套高清解析组件），任意网络甚至断网环境都能秒装秒开。$\r$\n2. 精简紧凑界面、内置独立抖音登录与后台静默清理、开头/中间/结尾 3 格缩略图预览与二次元启动动画。$\r$\n3. 安装前会自动关闭旧进程并完整保留您原有的 data 与 downloads 视频数据。$\r$\n$\r$\n点击「下一步」选择安装路径即可开始。"
+!define MUI_WELCOMEPAGE_TEXT "欢迎安装 ${APP_NAME} v2.5 全离线版！$\r$\n$\r$\n1. 全离线内置独立环境（Python 3.12 + FFmpeg + Deno + 全套高清解析组件），任意网络甚至断网环境都能秒装秒开。$\r$\n2. 升级安装完整保留您已有的 data、自定义分类文件夹与 downloads 视频数据（不会再加回已删除的默认分类）。$\r$\n3. 卡片顶部放大分类与有用/没用操作栏、已清理项默认隐藏并可随时切回查看、缩略图防风控降速重试。$\r$\n$\r$\n点击「下一步」选择安装路径即可开始。"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"
-!define MUI_FINISHPAGE_RUN_TEXT "立即启动 ${APP_NAME} v2.4"
+!define MUI_FINISHPAGE_RUN_TEXT "立即启动 ${APP_NAME} v2.5"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY

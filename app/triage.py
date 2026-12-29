@@ -189,9 +189,13 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
     ) -> Tuple[str, List[Any]]:
         clauses = ["1=1"]
         params: List[Any] = []
-        if decision and decision != "all":
-            clauses.append("decision = ?")
-            params.append(decision)
+        if decision == "cleaned":
+            clauses.append("cleanup_status = 'done'")
+        else:
+            clauses.append("(cleanup_status IS NULL OR cleanup_status != 'done')")
+            if decision and decision != "all":
+                clauses.append("decision = ?")
+                params.append(decision)
         if category:
             if category == "__unset__":
                 clauses.append("(category = '' OR category IS NULL)")
@@ -460,7 +464,9 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
                 params + [ps, offset],
             ).fetchall()
 
-            stat_rows = conn.execute("SELECT decision, COUNT(*) as cnt FROM triage_items GROUP BY decision").fetchall()
+            stat_rows = conn.execute(
+                "SELECT decision, COUNT(*) as cnt FROM triage_items WHERE (cleanup_status IS NULL OR cleanup_status != 'done') GROUP BY decision"
+            ).fetchall()
             dec_counts = {r["decision"]: r["cnt"] for r in stat_rows}
             dl_done = conn.execute("SELECT COUNT(*) FROM triage_items WHERE download_status = 'downloaded'").fetchone()[0]
             cl_done = conn.execute("SELECT COUNT(*) FROM triage_items WHERE cleanup_status = 'done'").fetchone()[0]
@@ -879,7 +885,7 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
                     live = request_live_douyin_detail(str(it["video_id"]), timeout=6.0)
                 except Exception:
                     live = None
-                if live and not live.get("deleted"):
+                if live and not live.get("deleted") and (live.get("image_urls") or live.get("video_candidates") or live.get("cover_url") or not live.get("error")):
                     found_author = str(live.get("author") or found_author)
                     if live.get("image_urls"):
                         imgs = [str(u) for u in live["image_urls"] if u]
@@ -925,6 +931,11 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
                         )
                         conn.commit()
                     return {"frames": [], "source": "deleted", "deleted": True, "error": dead_reason}
+                elif live and live.get("error"):
+                    err_txt = str(live.get("error"))
+                    err_low = err_txt.lower()
+                    if any(k in err_low for k in ("风控", "限流", "验证", "captcha", "403", "429", "verify")):
+                        return {"frames": [], "source": "rate_limited", "rate_limited": True, "error": err_txt}
 
         ff = _find_ffmpeg_bin()
         if src and ff:
@@ -1031,6 +1042,11 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
         live_err = ""
         if not stream_raw and it.get("video_id"):
             live = request_live_douyin_detail(it["video_id"], timeout=10.0)
+            if (not live) or (not live.get("deleted") and not live.get("image_urls") and not live.get("video_candidates")):
+                time.sleep(1.2)
+                retry_live = request_live_douyin_detail(it["video_id"], timeout=10.0)
+                if retry_live:
+                    live = retry_live
             if live:
                 if live.get("deleted"):
                     dead_reason = str(live.get("error") or "原作品已删除或设为私密")

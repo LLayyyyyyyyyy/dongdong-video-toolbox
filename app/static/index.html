@@ -654,18 +654,27 @@
 
     .v-actions {
       display: flex;
-      gap: 5px;
+      gap: 6px;
       align-items: center;
-      margin-top: auto;
-      padding-top: 6px;
-      border-top: 1px solid rgba(226,232,240,0.8);
+      padding: 8px 10px;
+      background: rgba(248, 250, 252, 0.96);
+      border-bottom: 1px solid rgba(226, 232, 240, 0.9);
     }
     .v-actions select {
       flex: 1;
       min-width: 0;
-      padding: 5px 6px;
-      font-size: 11px;
-      border-radius: 8px;
+      padding: 7px 8px;
+      font-size: 13px;
+      font-weight: 600;
+      border-radius: 9px;
+      border: 1px solid rgba(203, 213, 225, 0.95);
+      background: #fff;
+    }
+    .v-actions .btn {
+      padding: 7px 11px;
+      font-size: 13px;
+      font-weight: 800;
+      border-radius: 9px;
     }
 
     /* Pagination */
@@ -989,7 +998,7 @@
     <div class="splash-card">
       <img class="splash-avatar" src="/static/assets/app_icon.png" alt="东东看板娘" />
       <div class="splash-title">东东视频下载工具箱</div>
-      <div class="splash-ver">v2.4 全离线版</div>
+      <div class="splash-ver">v2.5 全离线版</div>
       <div class="splash-bar"><div class="splash-bar-fill"></div></div>
       <div class="splash-tip">正在唤醒可爱小助手…（点击任意处跳过）</div>
     </div>
@@ -1004,7 +1013,7 @@
       <div class="brand">
         <img class="brand-icon" src="/static/assets/app_icon.png" alt="东东图标" />
         <div>
-          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.4 全离线版</span></h1>
+          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.5 全离线版</span></h1>
         </div>
       </div>
 
@@ -1085,6 +1094,7 @@
           <div class="stat-chip" data-dec="keep" onclick="setDecisionFilter('keep')">✅ 有用准备下 <span class="num" id="st-keep">0</span></div>
           <div class="stat-chip" data-dec="delete" onclick="setDecisionFilter('delete')">🗑 没用准备清理 <span class="num" id="st-delete">0</span></div>
           <div class="stat-chip" data-dec="downloaded" onclick="setDecisionFilter('downloaded')">💾 已下到本地 <span class="num" id="st-downloaded">0</span></div>
+          <div class="stat-chip" data-dec="cleaned" onclick="setDecisionFilter('cleaned')">🧹 已清理 <span class="num" id="st-cleaned">0</span></div>
           <div class="stat-chip" data-dec="dead" onclick="setDecisionFilter('dead')">⚠️ 原作品失效 <span class="num" id="st-dead">0</span></div>
         </div>
 
@@ -1810,6 +1820,7 @@
       $('st-delete').textContent = st.delete || 0;
       if ($('delete-btn-count')) $('delete-btn-count').textContent = st.delete || 0;
       $('st-downloaded').textContent = st.downloaded || 0;
+      if ($('st-cleaned')) $('st-cleaned').textContent = st.cleaned || 0;
       $('st-dead').textContent = st.dead || 0;
       $('badge-triage').textContent = st.pending > 0 ? st.pending : (st.all || 0);
 
@@ -1937,7 +1948,14 @@
         else if (it.cleanup_status === 'queued') statusBadges += `<span class="mini-badge">🧹 待清理</span>`;
 
         return `
-          <div class="v-card ${decCls} ${focusedCls}" data-idx="${idx}" data-id="${it.id}">
+          <div class="v-card ${decCls} ${focusedCls}" data-idx="${idx}" data-id="${it.id}" data-cached="${coverSrc ? '1' : '0'}">
+            <div class="v-actions">
+              <select class="card-cat-sel" data-id="${it.id}" data-cur="${esc(it.category || '')}" onchange="assignSingleCategory(${it.id}, this.value)">
+                ${catOptsBase}
+              </select>
+              <button class="btn btn-success" onclick="quickMarkSingle(${it.id}, 'keep')">有用</button>
+              <button class="btn btn-danger" onclick="quickMarkSingle(${it.id}, 'delete')">没用</button>
+            </div>
             <div class="cover-wrap" onclick="focusAndPreview(${idx}, ${it.id})">
               <input class="card-check" type="checkbox" ${checked} onclick="event.stopPropagation(); toggleSelectId(${it.id}, this.checked)" />
               ${coverSrc
@@ -1955,13 +1973,6 @@
               </div>
               ${tagsArr.length ? `<div class="v-tags">${tagsArr.map((t) => `<span class="v-tag">${esc(t)}</span>`).join('')}</div>` : ''}
               ${statusBadges ? `<div class="v-state-line">${statusBadges}</div>` : `<div class="v-state-line"><span class="mini-badge">${esc(it.source_name || '我的喜欢')}</span></div>`}
-              <div class="v-actions">
-                <select class="card-cat-sel" data-id="${it.id}" data-cur="${esc(it.category || '')}" onchange="assignSingleCategory(${it.id}, this.value)">
-                  ${catOptsBase}
-                </select>
-                <button class="btn btn-success btn-xs" onclick="quickMarkSingle(${it.id}, 'keep')">有用</button>
-                <button class="btn btn-danger btn-xs" onclick="quickMarkSingle(${it.id}, 'delete')">没用</button>
-              </div>
             </div>
           </div>
         `;
@@ -2043,6 +2054,15 @@
       wrap.insertBefore(strip, wrap.firstChild);
     }
 
+    let thumbBackoffUntil = 0;
+    let thumbBackoffTimer = null;
+
+    function setCardFallbackText(card, text) {
+      if (!card) return;
+      const fb = card.querySelector('.cover-fallback');
+      if (fb) fb.innerHTML = text;
+    }
+
     function enqueueThumbLoad(itemId, card) {
       if (!itemId || !card) return;
       if (thumbCache.has(itemId)) {
@@ -2050,35 +2070,65 @@
         applyThumbFrames(card, cached.frames, cached.author);
         return;
       }
-      thumbQueue.push({ itemId, card, epoch: thumbEpoch });
+      thumbQueue.push({ itemId, card, epoch: thumbEpoch, cached: card.dataset.cached === '1' });
       drainThumbQueue();
     }
 
+    function scheduleThumbDrain(delayMs) {
+      if (thumbBackoffTimer) clearTimeout(thumbBackoffTimer);
+      thumbBackoffTimer = setTimeout(() => {
+        thumbBackoffTimer = null;
+        drainThumbQueue();
+      }, delayMs);
+    }
+
     async function drainThumbQueue() {
-      while (thumbActive < 4 && thumbQueue.length > 0) {
-        const job = thumbQueue.shift();
-        if (!job || job.epoch !== thumbEpoch || !job.card.isConnected) continue;
-        thumbActive++;
-        const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const timer = ac ? setTimeout(() => ac.abort(), 15000) : null;
-        fetch(`/api/triage/thumbs?item_id=${job.itemId}`, ac ? { signal: ac.signal } : undefined)
-          .then((r) => (r.ok ? r.json() : null))
-          .then((data) => {
-            const frames = (data && Array.isArray(data.frames)) ? data.frames.filter(Boolean) : [];
-            const author = (data && data.author) ? String(data.author) : '';
-            if (frames.length > 0) {
-              thumbCache.set(job.itemId, { frames, author });
-            }
-            if (job.card.isConnected) {
-              applyThumbFrames(job.card, frames, author);
-            }
-          })
-          .catch(() => {})
-          .finally(() => {
-            if (timer) clearTimeout(timer);
-            thumbActive = Math.max(0, thumbActive - 1);
-            drainThumbQueue();
-          });
+      if (thumbActive >= 1 || thumbQueue.length === 0) return;
+      const waitMs = thumbBackoffUntil - Date.now();
+      if (waitMs > 0) {
+        scheduleThumbDrain(waitMs);
+        return;
+      }
+      const job = thumbQueue.shift();
+      if (!job || job.epoch !== thumbEpoch || !job.card.isConnected) {
+        drainThumbQueue();
+        return;
+      }
+      thumbActive++;
+      let nextDelay = job.cached ? 60 : (800 + Math.floor(Math.random() * 400));
+      const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ac ? setTimeout(() => ac.abort(), 15000) : null;
+      try {
+        const r = await fetch(`/api/triage/thumbs?item_id=${job.itemId}`, ac ? { signal: ac.signal } : undefined);
+        const data = r.ok ? await r.json() : null;
+        const frames = (data && Array.isArray(data.frames)) ? data.frames.filter(Boolean) : [];
+        const author = (data && data.author) ? String(data.author) : '';
+        if (data && data.rate_limited) {
+          thumbBackoffUntil = Date.now() + 30000;
+          nextDelay = 30000;
+          setCardFallbackText(job.card, '⏳ 触发抖音限流<br/>30秒后自动重试');
+          // Re-queue so it retries automatically after cooldown
+          if (job.epoch === thumbEpoch && job.card.isConnected) {
+            thumbQueue.unshift(job);
+          }
+          toast('缩略图遇到抖音短暂限流，已自动降速暂停 30 秒后重试', 'err');
+        } else if (data && data.deleted) {
+          setCardFallbackText(job.card, '⚠️ 原作品已确认失效');
+          thumbCache.set(job.itemId, { frames: [], author });
+        } else {
+          if (frames.length > 0) {
+            thumbCache.set(job.itemId, { frames, author });
+          }
+          if (job.card.isConnected) {
+            applyThumbFrames(job.card, frames, author);
+          }
+        }
+      } catch (_) {
+        // Keep uncached so user can retry on next visit
+      } finally {
+        if (timer) clearTimeout(timer);
+        thumbActive = Math.max(0, thumbActive - 1);
+        if (thumbQueue.length > 0) scheduleThumbDrain(nextDelay);
       }
     }
 
@@ -2208,6 +2258,9 @@
 
       try {
         const res = await api(`/api/triage/preview-stream?item_id=${itemId}`);
+        if (item && res.author && res.author !== '未知作者') {
+          $('pv-meta').innerHTML = `<span>博主：<b>@${esc(res.author)}</b></span><span>来源：${esc(item.source_name || '')}</span><span>点赞：♥ ${fmtCount(item.digg_count)}</span>`;
+        }
         if (res.kind === 'note' && res.images) {
           $('pv-media-box').innerHTML =
             (res.audio_url ? `<audio controls autoplay style="width:100%;margin-bottom:10px;" src="${esc(res.audio_url)}"></audio>` : '') +
@@ -2216,7 +2269,7 @@
           $('pv-media-box').innerHTML = `<video class="preview-player" controls autoplay playsinline src="${esc(res.stream_url)}"></video>`;
         }
       } catch (e) {
-        $('pv-media-box').innerHTML = `<div style="padding:24px;text-align:center;color:#e11d48;font-weight:700;">${esc(e.message)}<div style="margin-top:8px;font-size:12px;color:var(--muted);">提示：若原作品已删除/私密，可以直接点击下方「🗑 没用去清理」</div></div>`;
+        $('pv-media-box').innerHTML = `<div style="padding:24px;text-align:center;color:#e11d48;font-weight:700;">${esc(e.message)}<div style="margin-top:12px;"><button class="btn btn-soft btn-sm" onclick="openPreviewModal(${itemId})">🔄 重试读取</button></div><div style="margin-top:8px;font-size:12px;color:var(--muted);">提示：若确认为已删除/私密作品，可直接点击下方「🗑 没用去清理」</div></div>`;
       }
     }
 

@@ -558,11 +558,13 @@ def init_db() -> None:
             )
             """
         )
-        for default_cat, sort_ord in (("AI与技术学习", 10), ("干货与技能", 15), ("生活娱乐", 20), ("整理归档", 30)):
-            conn.execute(
-                "INSERT OR IGNORE INTO triage_categories (name, sort_order, source_type) VALUES (?, ?, 'system')",
-                (default_cat, sort_ord),
-            )
+        cat_cnt = conn.execute("SELECT COUNT(*) FROM triage_categories").fetchone()[0]
+        if cat_cnt == 0:
+            for default_cat, sort_ord in (("AI与技术学习", 10), ("干货与技能", 15), ("生活娱乐", 20), ("整理归档", 30)):
+                conn.execute(
+                    "INSERT OR IGNORE INTO triage_categories (name, sort_order, source_type) VALUES (?, ?, 'system')",
+                    (default_cat, sort_ord),
+                )
 
         conn.execute(
             """
@@ -2439,7 +2441,7 @@ def health() -> Dict[str, Any]:
     return {
         "ok": True,
         "app_name": "东东视频下载工具箱",
-        "version": "2.4.1",
+        "version": "2.5.0",
         "ffmpeg": bool(get_ffmpeg_path()),
         "deno": bool(get_deno_path()),
         "auto_proxy": get_auto_proxy(),
