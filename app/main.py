@@ -79,6 +79,8 @@ DOMESTIC_DOMAINS = (
     "v.qq.com",
 )
 
+from app.douyin_cdp import DouyinCDPManager
+
 db_lock = threading.Lock()
 archive_lock = threading.Lock()
 index_lock = threading.Lock()
@@ -86,6 +88,20 @@ backup_lock = threading.Lock()
 cleanup_paused_state: Dict[str, Any] = {"paused": False, "reason": ""}
 extension_heartbeat: Dict[str, Any] = {"last_seen": 0.0, "douyin_last_seen": 0.0, "page_url": ""}
 pending_detail_requests: Dict[str, Dict[str, Any]] = {}
+douyin_cdp = DouyinCDPManager(DATA_DIR / "douyin_profile")
+douyin_sync_state: Dict[str, Any] = {
+    "running": False,
+    "stop_flag": False,
+    "mode": "",
+    "collects_id": "",
+    "folder_name": "",
+    "fetched": 0,
+    "added": 0,
+    "cursor": "0",
+    "done": False,
+    "error": "",
+}
+_cdp_cleanup_thread_started = False
 
 
 def touch_extension(page_url: str = "") -> None:
@@ -98,9 +114,22 @@ def touch_extension(page_url: str = "") -> None:
 
 
 def request_live_douyin_detail(video_id: str, timeout: float = 15.0) -> Optional[Dict[str, Any]]:
-    """Ask an active logged-in browser extension tab to fetch fresh stream links for video_id."""
+    """Fetch fresh Douyin detail via local extension-free CDP first, falling back to browser extension bridge."""
     if not video_id:
         return None
+    if douyin_cdp.is_ready():
+        try:
+            cdp_res = douyin_cdp.fetch_detail_live(str(video_id), timeout=min(timeout, 12.0))
+            if isinstance(cdp_res, dict) and (
+                cdp_res.get("video_candidates")
+                or cdp_res.get("image_urls")
+                or cdp_res.get("cover_url")
+                or cdp_res.get("deleted")
+                or cdp_res.get("risk")
+            ):
+                return cdp_res
+        except Exception:
+            pass
     if (time.time() - float(extension_heartbeat.get("last_seen", 0.0))) > 25.0:
         return None
     req_id = uuid.uuid4().hex[:10]
@@ -2437,18 +2466,25 @@ def health() -> Dict[str, Any]:
     douyin_last_seen = float(extension_heartbeat.get("douyin_last_seen", 0.0))
     now = time.time()
     ext_ok = (now - last_seen) < 120.0 if last_seen > 0 else False
-    douyin_ok = (now - douyin_last_seen) < 35.0 if douyin_last_seen > 0 else False
+    ext_douyin_ok = (now - douyin_last_seen) < 35.0 if douyin_last_seen > 0 else False
+    cdp_st = douyin_cdp.status()
     return {
         "ok": True,
         "app_name": "东东视频下载工具箱",
-        "version": "2.5.2",
+        "version": "2.6.0",
         "ffmpeg": bool(get_ffmpeg_path()),
         "deno": bool(get_deno_path()),
         "auto_proxy": get_auto_proxy(),
         "download_dir": s.get("download_dir", str(DOWNLOAD_DIR)),
         "extension_dir": str(BASE_DIR / "browser-extension"),
         "extension_connected": ext_ok,
-        "douyin_tab_connected": douyin_ok,
+        "douyin_tab_connected": bool(cdp_st["ready"] or ext_douyin_ok),
+        "douyin_logged_in": bool(cdp_st["logged_in"]),
+        "douyin_cdp_ready": bool(cdp_st["ready"]),
+        "douyin_mode": cdp_st["mode"],
+        "douyin_verify_needed": bool(cdp_st["verify_needed"]),
+        "douyin_verify_reason": cdp_st["verify_reason"],
+        "douyin_has_profile": bool(cdp_st["has_profile"]),
         "extension_last_seen": last_seen,
         "douyin_last_seen": douyin_last_seen,
     }
@@ -2484,33 +2520,248 @@ def _find_chromium_binary() -> str:
     return ""
 
 
+def _ensure_cdp_cleanup_worker() -> None:
+    global _cdp_cleanup_thread_started
+    if _cdp_cleanup_thread_started:
+        return
+    _cdp_cleanup_thread_started = True
+    threading.Thread(target=_local_cdp_cleanup_loop, daemon=True).start()
+
+
+def _local_cdp_cleanup_loop() -> None:
+    import random
+    while True:
+        time.sleep(2.5)
+        if cleanup_paused_state.get("paused"):
+            continue
+        if not douyin_cdp.is_ready():
+            continue
+        with db_lock, get_conn() as conn:
+            row = conn.execute(
+                """
+                SELECT id, task_id, task_item_id, platform, video_id, aweme_type, url, author, title,
+                       source_list, collects_id, output_path, do_uncollect, do_unlike
+                FROM cleanup_queue
+                WHERE platform = 'douyin' AND status = 'pending'
+                ORDER BY id ASC
+                LIMIT 1
+                """
+            ).fetchone()
+        if not row:
+            continue
+        job = dict(row)
+        try:
+            res = douyin_cdp.cleanup_action(
+                video_id=str(job["video_id"]),
+                aweme_type=int(job.get("aweme_type") or 0),
+                do_uncollect=bool(job.get("do_uncollect")),
+                do_unlike=bool(job.get("do_unlike")),
+            )
+        except Exception as e:
+            res = {"ok": False, "paused": False, "error": str(e)}
+
+        if res.get("paused"):
+            reason = str(res.get("error") or "触发抖音验证或登录态异常")
+            report_cleanup_result(
+                int(job["id"]),
+                CleanupReportRequest(
+                    status="paused",
+                    did_uncollect=bool(res.get("didUncollect")),
+                    did_unlike=bool(res.get("didUnlike")),
+                    error=reason,
+                ),
+            )
+            threading.Thread(target=lambda r=reason: douyin_cdp.show_for_verification(r), daemon=True).start()
+        elif res.get("ok"):
+            report_cleanup_result(
+                int(job["id"]),
+                CleanupReportRequest(
+                    status="done",
+                    did_uncollect=bool(res.get("didUncollect")),
+                    did_unlike=bool(res.get("didUnlike")),
+                ),
+            )
+        else:
+            report_cleanup_result(
+                int(job["id"]),
+                CleanupReportRequest(
+                    status="failed",
+                    did_uncollect=bool(res.get("didUncollect")),
+                    did_unlike=bool(res.get("didUnlike")),
+                    error=str(res.get("error") or "取消操作未成功"),
+                ),
+            )
+
+        s = load_settings()
+        d_min = max(1.5, float(s.get("cleanup_delay_min", 3.0) or 3.0))
+        d_max = max(d_min + 0.5, float(s.get("cleanup_delay_max", 5.0) or 5.0))
+        time.sleep(random.uniform(d_min, d_max))
+
+
+class DouyinSyncStartRequest(BaseModel):
+    mode: str = "likes"  # likes | collects
+    collects_id: str = ""
+    folder_name: str = ""
+    max_items: int = 10000
+
+
+def _insert_synced_triage_items(items: List[Dict[str, Any]], source_type: str, source_list: str, collects_id: str) -> int:
+    if not items:
+        return 0
+    now = time.time()
+    src_kind = "collects" if source_type == "collects" else "favorite"
+    src_name = source_list or ("我的喜欢" if src_kind == "favorite" else "收藏夹")
+    added = 0
+    with db_lock, get_conn() as conn:
+        for it in items:
+            vid = str(it.get("video_id") or "").strip()
+            if not vid:
+                continue
+            vkey = f"douyin {vid}"
+            title = str(it.get("title") or f"抖音作品 {vid}")
+            tags = " ".join(extract_hashtags(title)) if callable(globals().get("extract_hashtags")) else ""
+            meta = {
+                "aweme_type": int(it.get("aweme_type") or 0),
+                "image_urls": it.get("image_urls") or [],
+                "video_candidates": it.get("video_candidates") or [],
+                "audio_url": it.get("audio_url") or "",
+                "create_time": int(it.get("create_time") or 0),
+            }
+            existing = conn.execute(
+                "SELECT id, cover_url, author FROM triage_items WHERE video_key = ?",
+                (vkey,),
+            ).fetchone()
+            if existing:
+                conn.execute(
+                    """
+                    UPDATE triage_items
+                    SET cover_url = CASE WHEN cover_url = '' THEN ? ELSE cover_url END,
+                        author = CASE WHEN author IN ('', '未知作者') AND ? != '' THEN ? ELSE author END,
+                        meta_json = ?,
+                        updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        str(it.get("cover_url") or ""),
+                        str(it.get("author") or ""),
+                        str(it.get("author") or ""),
+                        json.dumps(meta, ensure_ascii=False),
+                        now,
+                        existing["id"],
+                    ),
+                )
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO triage_items (
+                        video_key, platform, video_id, url, title, tags, author, author_id,
+                        cover_url, duration, digg_count, create_time, kind, aweme_type,
+                        source_kind, source_name, collects_id,
+                        decision, category, download_status, cleanup_status, output_path,
+                        meta_json, imported_at, updated_at
+                    ) VALUES (?, 'Douyin', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', '', '', '', ?, ?, ?)
+                    """,
+                    (
+                        vkey,
+                        vid,
+                        str(it.get("url") or f"https://www.douyin.com/video/{vid}"),
+                        title,
+                        tags,
+                        str(it.get("author") or "未知作者"),
+                        str(it.get("author_id") or ""),
+                        str(it.get("cover_url") or ""),
+                        int(it.get("duration") or 0),
+                        int(it.get("digg_count") or 0),
+                        int(it.get("create_time") or 0),
+                        str(it.get("kind") or "video"),
+                        int(it.get("aweme_type") or 0),
+                        src_kind,
+                        src_name,
+                        str(collects_id or ""),
+                        json.dumps(meta, ensure_ascii=False),
+                        now,
+                        now,
+                    ),
+                )
+                added += 1
+        conn.commit()
+    return added
+
+
+def _run_douyin_sync_thread(req: DouyinSyncStartRequest) -> None:
+    douyin_sync_state.update({
+        "running": True,
+        "stop_flag": False,
+        "mode": req.mode,
+        "collects_id": req.collects_id,
+        "folder_name": req.folder_name or ("我的喜欢" if req.mode == "likes" else "收藏夹"),
+        "fetched": 0,
+        "added": 0,
+        "cursor": "0",
+        "done": False,
+        "error": "",
+    })
+    try:
+        if not douyin_cdp.is_ready():
+            ok = douyin_cdp.ensure_background_ready()
+            if not ok:
+                douyin_sync_state["error"] = "请先点击左上角「📱 登录抖音」完成扫码登录"
+                return
+        cursor = "0"
+        max_pages = max(1, (req.max_items // 20) + 5)
+        for _ in range(max_pages):
+            if douyin_sync_state.get("stop_flag"):
+                break
+            page = douyin_cdp.fetch_list_page(req.mode, req.collects_id, cursor)
+            if not page.get("ok"):
+                err = str(page.get("error") or "同步失败")
+                douyin_sync_state["error"] = err
+                if page.get("paused"):
+                    threading.Thread(target=lambda r=err: douyin_cdp.show_for_verification(r), daemon=True).start()
+                break
+            items = page.get("items") or []
+            src_list = "我的喜欢" if req.mode == "likes" else (req.folder_name or f"收藏夹_{req.collects_id}")
+            added = _insert_synced_triage_items(items, req.mode, src_list, req.collects_id)
+            douyin_sync_state["fetched"] = int(douyin_sync_state["fetched"]) + len(items)
+            douyin_sync_state["added"] = int(douyin_sync_state["added"]) + added
+            next_c = str(page.get("next_cursor") or "")
+            douyin_sync_state["cursor"] = next_c
+            if not page.get("has_more") or not next_c or next_c == cursor or douyin_sync_state["fetched"] >= req.max_items:
+                break
+            cursor = next_c
+            time.sleep(0.45)
+        douyin_sync_state["done"] = True
+    except Exception as e:
+        douyin_sync_state["error"] = f"同步异常: {e}"
+    finally:
+        douyin_sync_state["running"] = False
+
+
 @app.get("/api/douyin/login-status")
 def douyin_login_status() -> Dict[str, Any]:
     last_seen = float(extension_heartbeat.get("last_seen", 0.0))
-    connected = (time.time() - last_seen) < 120.0 if last_seen > 0 else False
-    has_profile = DOUYIN_PROFILE_DIR.exists() and any(DOUYIN_PROFILE_DIR.iterdir())
+    ext_connected = (time.time() - last_seen) < 120.0 if last_seen > 0 else False
+    st = douyin_cdp.status()
     return {
         "ok": True,
-        "has_profile": has_profile,
-        "connected": connected,
-        "profile_dir": str(DOUYIN_PROFILE_DIR),
+        **st,
+        "connected": bool(st["ready"] or ext_connected),
+        "ext_connected": ext_connected,
     }
 
 
 @app.post("/api/douyin/login-open")
 def douyin_login_open() -> Dict[str, Any]:
+    _ensure_cdp_cleanup_worker()
+    if douyin_cdp.is_available():
+        res = douyin_cdp.start_visible_login()
+        if res.get("ok"):
+            return res
     target = "https://www.douyin.com/user/self?from_tab_name=main&showTab=like"
     browser = _find_chromium_binary()
     if browser:
-        # Open a real visible app window using the user's normal browser profile (no locked user-data-dir, no DETACHED_PROCESS)
-        args = [
-            browser,
-            f"--app={target}",
-            "--window-size=1200,820",
-            "--new-window",
-        ]
         try:
-            proc = subprocess.Popen(args, close_fds=True)
+            proc = subprocess.Popen([browser, f"--app={target}", "--window-size=1200,820", "--new-window"], close_fds=True)
             time.sleep(0.25)
             rc = proc.poll()
             if rc is not None and rc != 0:
@@ -2528,15 +2779,65 @@ def douyin_login_open() -> Dict[str, Any]:
     return {"ok": True, "mode": "system", "url": target}
 
 
+@app.post("/api/douyin/login-verify")
+def douyin_login_verify() -> Dict[str, Any]:
+    if not douyin_cdp.status().get("running"):
+        if douyin_cdp.has_saved_profile():
+            douyin_cdp.ensure_background_ready()
+        else:
+            return {"ok": False, "logged_in": False, "error": "尚未登录抖音，请先点击「📱 登录抖音」"}
+    try:
+        chk = douyin_cdp.check_login_status()
+        return {"ok": True, **chk, **douyin_cdp.status()}
+    except Exception as e:
+        return {"ok": False, "logged_in": False, "error": str(e), **douyin_cdp.status()}
+
+
+@app.get("/api/douyin/folders")
+def douyin_list_folders() -> Dict[str, Any]:
+    if not douyin_cdp.is_ready():
+        if not douyin_cdp.ensure_background_ready():
+            return {"ok": False, "folders": [], "error": "请先点击左上角「📱 登录抖音」完成登录"}
+    try:
+        folders = douyin_cdp.list_collects_folders()
+        return {"ok": True, "folders": folders}
+    except Exception as e:
+        return {"ok": False, "folders": [], "error": str(e)}
+
+
+@app.post("/api/douyin/sync-start")
+def douyin_sync_start(req: DouyinSyncStartRequest) -> Dict[str, Any]:
+    if douyin_sync_state.get("running"):
+        return {"ok": True, "already_running": True, "state": douyin_sync_state}
+    threading.Thread(target=_run_douyin_sync_thread, args=(req,), daemon=True).start()
+    return {"ok": True, "state": douyin_sync_state}
+
+
+@app.get("/api/douyin/sync-status")
+def douyin_sync_status() -> Dict[str, Any]:
+    return {"ok": True, **douyin_sync_state}
+
+
+@app.post("/api/douyin/sync-stop")
+def douyin_sync_stop() -> Dict[str, Any]:
+    douyin_sync_state["stop_flag"] = True
+    return {"ok": True}
+
+
 @app.post("/api/douyin/cleanup-worker-start")
 def douyin_cleanup_worker_start() -> Dict[str, Any]:
-    """Check whether a Douyin tab is already connected; avoid spawning hidden headless windows that lock the profile."""
+    """Start local extension-free CDP cleanup worker if logged in, falling back to connected browser tab."""
+    _ensure_cdp_cleanup_worker()
+    if douyin_cdp.is_ready():
+        return {"ok": True, "mode": "local_cdp"}
+    if douyin_cdp.has_saved_profile() and douyin_cdp.ensure_background_ready():
+        return {"ok": True, "mode": "local_cdp"}
     douyin_last = float(extension_heartbeat.get("douyin_last_seen", 0.0))
     if douyin_last > 0 and (time.time() - douyin_last) < 35.0:
         return {"ok": True, "mode": "tab_connected"}
     return {
         "ok": False,
-        "error": "未检测到已连接的抖音网页，请先点击左上角「📱 登录抖音」打开抖音页面（保持开着放后台即可自动清理）",
+        "error": "尚未登录抖音，请先点击左上角「📱 登录抖音」扫码一次（之后会自动后台静默运行，无需再开浏览器）",
     }
 
 
@@ -3191,7 +3492,9 @@ def get_cleanup_status() -> Dict[str, Any]:
         ).fetchone()
     douyin_last = float(extension_heartbeat.get("douyin_last_seen", 0.0))
     now = time.time()
-    douyin_connected = (now - douyin_last) < 35.0 if douyin_last > 0 else False
+    ext_douyin_connected = (now - douyin_last) < 35.0 if douyin_last > 0 else False
+    cdp_st = douyin_cdp.status()
+    douyin_connected = bool(cdp_st["ready"] or ext_douyin_connected)
     return {
         "paused": cleanup_paused_state["paused"],
         "reason": cleanup_paused_state["reason"],
@@ -3201,6 +3504,8 @@ def get_cleanup_status() -> Dict[str, Any]:
         "failed": counts.get("failed", 0),
         "backup_exists": UNFAV_HISTORY_FILE.exists(),
         "douyin_tab_connected": douyin_connected,
+        "douyin_cdp_ready": bool(cdp_st["ready"]),
+        "douyin_verify_needed": bool(cdp_st["verify_needed"]),
         "douyin_tab_age": int(now - douyin_last) if douyin_last > 0 else -1,
         "last_error": err_row["error"] if err_row else "",
     }

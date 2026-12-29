@@ -998,7 +998,7 @@
     <div class="splash-card">
       <img class="splash-avatar" src="/static/assets/app_icon.png" alt="东东看板娘" />
       <div class="splash-title">东东视频下载工具箱</div>
-      <div class="splash-ver">v2.5 全离线版</div>
+      <div class="splash-ver">v2.6 本地直连版</div>
       <div class="splash-bar"><div class="splash-bar-fill"></div></div>
       <div class="splash-tip">正在唤醒可爱小助手…（点击任意处跳过）</div>
     </div>
@@ -1013,17 +1013,18 @@
       <div class="brand">
         <img class="brand-icon" src="/static/assets/app_icon.png" alt="东东图标" />
         <div>
-          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.5 全离线版</span></h1>
+          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.6 本地直连版</span></h1>
         </div>
       </div>
 
       <div class="top-actions">
-        <button id="btn-douyin-login" class="btn btn-pink btn-xs" onclick="openDouyinLogin()" title="打开独立精简抖音登录窗口，扫码登录后自动连接">📱 登录抖音</button>
+        <button id="btn-douyin-login" class="btn btn-pink btn-xs" onclick="openDouyinLogin()" title="首次扫码登录一次，登录完成后自动后台静默运行，无需再开浏览器或安装插件">📱 登录抖音</button>
+        <button class="btn btn-soft btn-xs" onclick="openDouyinSyncModal()" title="直接在工具箱内一键同步我的喜欢或指定收藏夹">📥 同步喜欢/收藏</button>
         <button class="btn btn-soft btn-xs" onclick="refreshAllData()" title="一键刷新整理台、分类、清理进度与连接状态">🔄 刷新</button>
         <button class="btn btn-soft btn-xs" onclick="document.getElementById('theme-strip-box').classList.toggle('hidden')" title="展开/收起外观与背景设置">🎨 外观</button>
-        <span id="ext-status-pill" class="pill clickable" onclick="switchTab('settings')" title="点击查看浏览器插件安装与连接教程">
+        <span id="ext-status-pill" class="pill clickable" onclick="openDouyinLogin()" title="本地直连抖音状态（浏览器插件仅用于其他网站嗅探，可在「设置与插件」中查看）">
           <span class="dot"></span>
-          <span id="ext-status-text">浏览器插件未连接</span>
+          <span id="ext-status-text">抖音未登录 · 点此登录</span>
         </span>
 
         <div id="theme-strip-box" class="theme-strip hidden" title="随时切换背景图片或调整卡片透明度">
@@ -1061,9 +1062,9 @@
       <div class="glass-card">
         <div class="guide-banner">
           <div class="guide-steps">
-            <span><b>①</b> 打开抖音「喜欢/收藏」，点右侧浮窗「一键收集到整理台」</span>
+            <span><b>①</b> 点顶部「📱 登录抖音」扫码一次，再点「📥 同步喜欢/收藏」（全程无需开浏览器插件）</span>
             <span><b>②</b> 在下方挑出要用的视频（点「有用」选分类 / 不要的标「没用」）</span>
-            <span><b>③</b> 点右侧「🚀 一键开始执行」，下完自动在抖音清理干净！</span>
+            <span><b>③</b> 点右侧「🚀 一键开始执行」，下完自动在本地后台静默清理！</span>
           </div>
           <button class="btn btn-pink" onclick="openExecuteModal()">🚀 一键开始执行</button>
         </div>
@@ -1524,6 +1525,38 @@
     </div>
   </div>
 
+  <!-- Douyin Local Direct Sync Modal (Zero Extension Needed) -->
+  <div id="douyin-sync-modal" class="modal-backdrop">
+    <div class="modal-card" style="max-width:480px;">
+      <div class="modal-head">
+        <h3>📥 同步抖音喜欢 / 收藏夹（本地直连）</h3>
+        <button class="btn btn-soft btn-xs" onclick="closeModal('douyin-sync-modal')">关闭</button>
+      </div>
+      <div class="modal-body" style="display:grid;gap:12px;">
+        <p style="margin:0;font-size:13px;color:var(--muted);">无需打开浏览器或安装插件，直接通过本地已登录的抖音账号同步到整理台。</p>
+        <label style="display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer;">
+          <input type="radio" name="dy-sync-mode" value="likes" checked onchange="toggleSyncFolderSelect()" />
+          <span>❤️ 同步「我的喜欢」全部视频</span>
+        </label>
+        <label style="display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer;">
+          <input type="radio" name="dy-sync-mode" value="collects" onchange="toggleSyncFolderSelect()" />
+          <span>⭐ 同步指定「收藏夹」</span>
+        </label>
+        <div id="dy-sync-folder-wrap" class="hidden" style="display:flex;gap:8px;align-items:center;">
+          <select id="dy-sync-folder-sel" class="select-sm" style="flex:1;padding:6px 10px;"></select>
+          <button class="btn btn-soft btn-xs" onclick="loadDouyinFoldersForSync()">🔄 刷新列表</button>
+        </div>
+        <div id="dy-sync-progress-box" class="hidden" style="padding:10px 12px;border-radius:10px;background:rgba(255,95,158,0.08);font-size:13px;color:#334155;">
+          <div id="dy-sync-progress-text">准备中...</div>
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
+          <button id="btn-dy-sync-stop" class="btn btn-soft btn-sm hidden" onclick="stopDouyinSync()">⏹ 停止</button>
+          <button id="btn-dy-sync-start" class="btn btn-pink btn-sm" onclick="startDouyinSync()">开始同步</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="toast-wrap"></div>
 
   <script>
@@ -1620,14 +1653,30 @@
       try {
         const h = await api('/api/health');
         const extOk = Boolean(h.extension_connected);
+        const dyReady = Boolean(h.douyin_cdp_ready);
+        const dyLogged = Boolean(h.douyin_logged_in);
+        const dyVerify = Boolean(h.douyin_verify_needed);
+        const dyHasProfile = Boolean(h.douyin_has_profile);
+
         const pill = $('ext-status-pill');
-        pill.classList.toggle('ok', extOk);
-        $('ext-status-text').textContent = extOk ? '浏览器插件已连接' : '插件未连接 · 点此看安装教程';
+        pill.classList.toggle('ok', dyReady || dyLogged);
+        if (dyVerify) {
+          $('ext-status-text').textContent = '抖音需验证 · 点此处理';
+        } else if (dyReady) {
+          $('ext-status-text').textContent = h.douyin_mode === 'headless' ? '抖音已登录（后台运行）' : '抖音已登录（已连接）';
+        } else if (dyLogged || dyHasProfile) {
+          $('ext-status-text').textContent = '抖音已登录（待唤醒）';
+        } else if (h.douyin_tab_connected) {
+          $('ext-status-text').textContent = '抖音网页已连接（旧插件模式）';
+          pill.classList.add('ok');
+        } else {
+          $('ext-status-text').textContent = '抖音未登录 · 点此登录';
+        }
 
         const sBadge = $('settings-ext-badge');
         if (sBadge) {
           sBadge.classList.toggle('ok', extOk);
-          $('settings-ext-text').textContent = extOk ? '已检测到浏览器插件在线' : '未检测到插件心跳，请按下方3步启用';
+          $('settings-ext-text').textContent = extOk ? '已检测到可选全网插件在线' : '未连接（可选：仅 B站/YouTube/其他网站嗅探需要）';
         }
         if (h.download_dir) {
           $('header-save-path').textContent = h.download_dir;
@@ -1635,6 +1684,94 @@
         }
         if (h.extension_dir && $('ext-folder-path')) {
           $('ext-folder-path').value = h.extension_dir;
+        }
+      } catch (_) {}
+    }
+
+    let dySyncTimer = null;
+    function toggleSyncFolderSelect() {
+      const mode = document.querySelector('input[name="dy-sync-mode"]:checked')?.value || 'likes';
+      const wrap = $('dy-sync-folder-wrap');
+      wrap.classList.toggle('hidden', mode !== 'collects');
+      if (mode === 'collects' && !$('dy-sync-folder-sel').options.length) {
+        loadDouyinFoldersForSync();
+      }
+    }
+    function openDouyinSyncModal() {
+      openModal('douyin-sync-modal');
+      toggleSyncFolderSelect();
+      pollDouyinSync();
+    }
+    async function loadDouyinFoldersForSync() {
+      const sel = $('dy-sync-folder-sel');
+      sel.innerHTML = '<option value="">正在读取收藏夹...</option>';
+      try {
+        const res = await api('/api/douyin/folders');
+        if (!res.ok) {
+          sel.innerHTML = `<option value="">${esc(res.error || '请先登录抖音')}</option>`;
+          return;
+        }
+        const list = res.folders || [];
+        if (!list.length) {
+          sel.innerHTML = '<option value="">未找到自定义收藏夹</option>';
+          return;
+        }
+        sel.innerHTML = list.map((f) => `<option value="${esc(f.collects_id)}" data-name="${esc(f.name)}">${esc(f.name)}（${f.total || 0}）</option>`).join('');
+      } catch (e) {
+        sel.innerHTML = `<option value="">读取失败：${esc(e.message)}</option>`;
+      }
+    }
+    async function startDouyinSync() {
+      const mode = document.querySelector('input[name="dy-sync-mode"]:checked')?.value || 'likes';
+      const sel = $('dy-sync-folder-sel');
+      const collectsId = mode === 'collects' ? (sel.value || '') : '';
+      const folderName = mode === 'collects' ? (sel.options[sel.selectedIndex]?.dataset?.name || '') : '我的喜欢';
+      if (mode === 'collects' && !collectsId) {
+        toast('请先选择一个收藏夹', 'err');
+        return;
+      }
+      $('dy-sync-progress-box').classList.remove('hidden');
+      $('dy-sync-progress-text').textContent = '正在启动本地直连同步...';
+      try {
+        await api('/api/douyin/sync-start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode, collects_id: collectsId, folder_name: folderName }),
+        });
+        $('btn-dy-sync-start').classList.add('hidden');
+        $('btn-dy-sync-stop').classList.remove('hidden');
+        pollDouyinSync();
+      } catch (e) {
+        toast(e.message, 'err');
+      }
+    }
+    async function stopDouyinSync() {
+      try { await api('/api/douyin/sync-stop', { method: 'POST' }); } catch (_) {}
+      toast('正在停止同步...', 'info');
+    }
+    async function pollDouyinSync() {
+      clearTimeout(dySyncTimer);
+      try {
+        const st = await api('/api/douyin/sync-status');
+        const box = $('dy-sync-progress-box');
+        const txt = $('dy-sync-progress-text');
+        if (st.running) {
+          box.classList.remove('hidden');
+          $('btn-dy-sync-start').classList.add('hidden');
+          $('btn-dy-sync-stop').classList.remove('hidden');
+          txt.textContent = `正在同步「${st.folder_name || '抖音'}」：已读取 ${st.fetched || 0} 条 · 新导入 ${st.added || 0} 条`;
+          dySyncTimer = setTimeout(pollDouyinSync, 1500);
+        } else {
+          $('btn-dy-sync-start').classList.remove('hidden');
+          $('btn-dy-sync-stop').classList.add('hidden');
+          if (st.error) {
+            box.classList.remove('hidden');
+            txt.textContent = `⚠️ ${st.error}`;
+          } else if (st.done) {
+            box.classList.remove('hidden');
+            txt.textContent = `✅ 同步完成！共读取 ${st.fetched || 0} 条，新导入 ${st.added || 0} 条`;
+            loadTriageItems();
+          }
         }
       } catch (_) {}
     }

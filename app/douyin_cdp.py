@@ -1,0 +1,669 @@
+import json
+import os
+import shutil
+import socket
+import subprocess
+import threading
+import time
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
+
+try:
+    from websockets.sync.client import connect as ws_connect
+except Exception:  # pragma: no cover
+    ws_connect = None  # type: ignore[assignment]
+
+
+DOUYIN_HOME_URL = "https://www.douyin.com/user/self?from_tab_name=main&showTab=like"
+DOUYIN_ORIGIN = "https://www.douyin.com"
+
+
+def _find_chromium_binary() -> str:
+    if os.name == "nt":
+        candidates: List[Path] = []
+        for env in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"):
+            base = os.environ.get(env, "")
+            if not base:
+                continue
+            candidates.append(Path(base) / r"Google\Chrome\Application\chrome.exe")
+        for env in ("PROGRAMFILES(X86)", "PROGRAMFILES", "LOCALAPPDATA"):
+            base = os.environ.get(env, "")
+            if not base:
+                continue
+            candidates.append(Path(base) / r"Microsoft\Edge\Application\msedge.exe")
+        for p in candidates:
+            if p.is_file():
+                return str(p)
+    else:
+        for name in ("google-chrome", "chromium", "chromium-browser", "microsoft-edge"):
+            found = shutil.which(name)
+            if found:
+                return found
+    return ""
+
+
+def _pick_free_port(preferred: int = 9223) -> int:
+    for port in (preferred, 0):
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            s.bind(("127.0.0.1", port))
+            return int(s.getsockname()[1])
+        except OSError:
+            pass
+        finally:
+            s.close()
+    return preferred
+
+
+def _normalize_aweme_item(aw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    if not isinstance(aw, dict):
+        return None
+    vid = str(aw.get("aweme_id") or "").strip()
+    if not vid:
+        return None
+    author_obj = aw.get("author") or {}
+    author = str(author_obj.get("nickname") or "未知作者").strip() or "未知作者"
+    author_id = str(author_obj.get("unique_id") or author_obj.get("short_id") or author_obj.get("sec_uid") or "").strip()
+    desc = str(aw.get("desc") or "").strip()
+    aw_type = int(aw.get("aweme_type") or 0)
+    images = aw.get("images") or aw.get("image_post_info", {}).get("images") or []
+    is_note = bool(images) or aw_type in (68, 150)
+
+    def _first_url(obj: Any) -> str:
+        if isinstance(obj, dict):
+            ulist = obj.get("url_list") or []
+            if ulist and isinstance(ulist, list):
+                return str(ulist[0] or "")
+        return ""
+
+    image_urls: List[str] = []
+    if is_note and isinstance(images, list):
+        for img in images:
+            if isinstance(img, dict):
+                u = _first_url(img) or _first_url(img.get("display_image")) or _first_url(img.get("owner_watermark_image"))
+                if u:
+                    image_urls.append(u)
+
+    video = aw.get("video") or {}
+    cover_url = _first_url(video.get("cover")) or _first_url(video.get("origin_cover")) or _first_url(video.get("dynamic_cover"))
+    if not cover_url and image_urls:
+        cover_url = image_urls[0]
+
+    candidates: List[Dict[str, Any]] = []
+    play_addr = video.get("play_addr") or {}
+    for u in (play_addr.get("url_list") or []):
+        if u and isinstance(u, str) and u.startswith(("http://", "https://")):
+            candidates.append({"url": u, "label": "原画"})
+            break
+
+    music = aw.get("music") or {}
+    audio_url = _first_url(music.get("play_url"))
+
+    dur_ms = int(video.get("duration") or aw.get("duration") or 0)
+    duration = int(round(dur_ms / 1000)) if dur_ms > 1000 else int(dur_ms)
+    stats = aw.get("statistics") or {}
+    digg_count = int(stats.get("digg_count") or 0)
+    create_time = int(aw.get("create_time") or 0)
+
+    url = f"https://www.douyin.com/note/{vid}" if is_note else f"https://www.douyin.com/video/{vid}"
+    return {
+        "video_id": vid,
+        "aweme_type": aw_type,
+        "kind": "note" if is_note else "video",
+        "url": url,
+        "title": desc[:240] or f"抖音作品 {vid}",
+        "author": author,
+        "author_id": author_id,
+        "cover_url": cover_url,
+        "video_candidates": candidates,
+        "image_urls": image_urls,
+        "audio_url": audio_url,
+        "duration": duration,
+        "digg_count": digg_count,
+        "create_time": create_time,
+    }
+
+
+_DOUYIN_COMMON_JS = r"""
+const __ddBaseParams = () => ({
+  device_platform: "webapp",
+  aid: "6383",
+  channel: "channel_pc_web",
+  pc_client_type: "1",
+  version_code: "190500",
+  version_name: "19.5.0",
+  cookie_enabled: "true",
+  platform: "PC",
+});
+const __ddBuildUrl = (path, overrides = {}) => {
+  const p = new URLSearchParams({ ...__ddBaseParams(), ...overrides });
+  return location.origin + path + "?" + p.toString();
+};
+const __ddParseBig = (txt) => {
+  if (!txt) return null;
+  const safe = String(txt).replace(/([:\[,]\s*)(-?\d{16,})(\s*[,\]\}])/g, '$1"$2"$3');
+  return JSON.parse(safe);
+};
+const __ddGetCsrf = async (url, force = false) => {
+  if (force) window.__ddCsrf = "";
+  if (window.__ddCsrf) return window.__ddCsrf;
+  try {
+    const r = await fetch(url, { method: "HEAD", credentials: "include", headers: { "x-secsdk-csrf-request": "1" } });
+    const tok = r.headers && r.headers.get && r.headers.get("x-secsdk-csrf-token");
+    if (tok) window.__ddCsrf = tok;
+  } catch {}
+  return window.__ddCsrf || "";
+};
+"""
+
+
+class DouyinCDPManager:
+    """Manages an isolated Chrome/Edge profile via CDP (websockets) with zero browser extension required."""
+
+    def __init__(self, profile_dir: Path, browser_finder: Optional[Callable[[], str]] = None):
+        self.profile_dir = Path(profile_dir)
+        self.browser_finder = browser_finder or _find_chromium_binary
+        self._lock = threading.RLock()
+        self._cdp_lock = threading.RLock()
+        self._proc: Optional[subprocess.Popen] = None
+        self._port: int = 0
+        self._mode: str = "offline"  # offline | visible | headless
+        self._logged_in: bool = False
+        self._verify_needed: bool = False
+        self._verify_reason: str = ""
+        self._last_error: str = ""
+        self._last_check_ts: float = 0.0
+        self._watcher_started: bool = False
+        self._msg_id: int = 0
+
+    def has_saved_profile(self) -> bool:
+        try:
+            return self.profile_dir.exists() and any(self.profile_dir.iterdir())
+        except Exception:
+            return False
+
+    def is_available(self) -> bool:
+        return bool(ws_connect is not None and self.browser_finder())
+
+    def _is_proc_alive(self) -> bool:
+        return self._proc is not None and self._proc.poll() is None
+
+    def status(self) -> Dict[str, Any]:
+        with self._lock:
+            alive = self._is_proc_alive()
+            if not alive and self._mode != "offline":
+                self._mode = "offline"
+                self._port = 0
+            return {
+                "cdp_supported": bool(ws_connect is not None),
+                "browser_found": bool(self.browser_finder()),
+                "running": alive,
+                "mode": self._mode,
+                "port": self._port if alive else 0,
+                "has_profile": self.has_saved_profile(),
+                "logged_in": self._logged_in,
+                "ready": bool(alive and self._logged_in and not self._verify_needed),
+                "verify_needed": self._verify_needed,
+                "verify_reason": self._verify_reason,
+                "last_error": self._last_error,
+                "profile_dir": str(self.profile_dir),
+            }
+
+    def is_ready(self) -> bool:
+        with self._lock:
+            return bool(self._is_proc_alive() and self._logged_in and not self._verify_needed)
+
+    def _stop_proc_locked(self) -> None:
+        proc = self._proc
+        self._proc = None
+        self._port = 0
+        self._mode = "offline"
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=3.0)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+
+    def stop(self) -> None:
+        with self._lock:
+            self._stop_proc_locked()
+
+    def _launch_locked(self, headless: bool, url: str = DOUYIN_HOME_URL) -> bool:
+        browser = self.browser_finder()
+        if not browser:
+            self._last_error = "未检测到 Chrome 或 Edge 浏览器"
+            return False
+        if ws_connect is None:
+            self._last_error = "缺少 websockets 组件"
+            return False
+
+        self.profile_dir.mkdir(parents=True, exist_ok=True)
+        self._stop_proc_locked()
+        port = _pick_free_port(9223)
+
+        args = [
+            browser,
+            f"--user-data-dir={self.profile_dir}",
+            f"--remote-debugging-port={port}",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--disable-background-timer-throttling",
+            "--disable-renderer-backgrounding",
+            "--disable-features=TranslateUI",
+        ]
+        if headless:
+            args += [
+                "--headless=new",
+                "--window-size=1280,800",
+                "--disable-gpu",
+                "--mute-audio",
+                url,
+            ]
+        else:
+            args += [
+                f"--app={url}",
+                "--window-size=1100,780",
+                "--new-window",
+            ]
+
+        try:
+            proc = subprocess.Popen(
+                args,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                close_fds=True,
+            )
+            # Wait briefly for CDP HTTP endpoint
+            deadline = time.time() + 10.0
+            ready = False
+            while time.time() < deadline:
+                if proc.poll() is not None:
+                    break
+                if self._get_douyin_ws_url(port, allow_any=True):
+                    ready = True
+                    break
+                time.sleep(0.25)
+            if not ready:
+                try:
+                    if proc.poll() is None:
+                        proc.terminate()
+                except Exception:
+                    pass
+                self._last_error = "浏览器调试端口启动超时"
+                return False
+
+            self._proc = proc
+            self._port = port
+            self._mode = "headless" if headless else "visible"
+            self._last_error = ""
+            self._ensure_watcher_locked()
+            return True
+        except Exception as e:
+            self._last_error = f"启动抖音窗口失败: {e}"
+            return False
+
+    def _get_douyin_ws_url(self, port: int, allow_any: bool = False) -> str:
+        if not port:
+            return ""
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=1.5) as resp:
+                targets = json.loads(resp.read().decode("utf-8", errors="replace"))
+            if not isinstance(targets, list):
+                return ""
+            for t in targets:
+                if t.get("type") == "page" and "douyin.com" in str(t.get("url") or ""):
+                    return str(t.get("webSocketDebuggerUrl") or "")
+            if allow_any:
+                for t in targets:
+                    if t.get("type") == "page" and t.get("webSocketDebuggerUrl"):
+                        return str(t.get("webSocketDebuggerUrl"))
+        except Exception:
+            return ""
+        return ""
+
+    def eval_js(self, expression: str, timeout: float = 15.0) -> Any:
+        if ws_connect is None:
+            raise RuntimeError("websockets 不可用")
+        with self._lock:
+            port = self._port
+            if not self._is_proc_alive() or not port:
+                raise RuntimeError("本地抖音窗口未运行")
+        ws_url = self._get_douyin_ws_url(port, allow_any=False)
+        if not ws_url:
+            raise RuntimeError("未找到抖音页面标签")
+
+        with self._cdp_lock:
+            self._msg_id += 1
+            req_id = self._msg_id
+            with ws_connect(ws_url, open_timeout=4.0, close_timeout=2.0, max_size=32 * 1024 * 1024) as ws:
+                ws.send(json.dumps({
+                    "id": req_id,
+                    "method": "Runtime.evaluate",
+                    "params": {
+                        "expression": expression,
+                        "awaitPromise": True,
+                        "returnByValue": True,
+                    },
+                }))
+                deadline = time.time() + timeout
+                while time.time() < deadline:
+                    raw = ws.recv(timeout=max(0.5, deadline - time.time()))
+                    msg = json.loads(raw)
+                    if msg.get("id") == req_id:
+                        if "error" in msg:
+                            raise RuntimeError(str(msg["error"]))
+                        res = (msg.get("result") or {}).get("result") or {}
+                        exc = (msg.get("result") or {}).get("exceptionDetails")
+                        if exc:
+                            raise RuntimeError(str(exc.get("text") or "JS execution error"))
+                        return res.get("value")
+        raise TimeoutError("CDP JS 执行超时")
+
+    def _ensure_watcher_locked(self) -> None:
+        if self._watcher_started:
+            return
+        self._watcher_started = True
+        t = threading.Thread(target=self._watch_loop, daemon=True)
+        t.start()
+
+    def _watch_loop(self) -> None:
+        while True:
+            time.sleep(2.5)
+            with self._lock:
+                alive = self._is_proc_alive()
+                mode = self._mode
+                need_check = alive and (mode == "visible" or self._verify_needed or (time.time() - self._last_check_ts) > 25.0)
+            if not need_check:
+                continue
+            try:
+                chk = self.check_login_status()
+                with self._lock:
+                    self._last_check_ts = time.time()
+                    if chk.get("logged_in") and not chk.get("risk"):
+                        was_visible = (self._mode == "visible")
+                        self._logged_in = True
+                        self._verify_needed = False
+                        self._verify_reason = ""
+                        self._last_error = ""
+                        # Auto-hide to silent headless background once user finishes login/verification
+                        if was_visible:
+                            threading.Thread(target=self._switch_to_headless_safe, daemon=True).start()
+                    elif chk.get("risk"):
+                        self._verify_needed = True
+                        self._verify_reason = str(chk.get("risk"))
+            except Exception:
+                pass
+
+    def _switch_to_headless_safe(self) -> None:
+        time.sleep(1.2)
+        with self._lock:
+            if self._mode != "visible" or not self._logged_in or self._verify_needed:
+                return
+            self._launch_locked(headless=True, url=DOUYIN_HOME_URL)
+
+    def start_visible_login(self, url: str = DOUYIN_HOME_URL) -> Dict[str, Any]:
+        with self._lock:
+            ok = self._launch_locked(headless=False, url=url)
+            if not ok:
+                return {"ok": False, "error": self._last_error}
+            return {"ok": True, "mode": "cdp_visible", "port": self._port, "url": url}
+
+    def ensure_background_ready(self) -> bool:
+        with self._lock:
+            if self._is_proc_alive():
+                return self._logged_in and not self._verify_needed
+            if not self.has_saved_profile() or not self.is_available():
+                return False
+            if not self._launch_locked(headless=True, url=DOUYIN_HOME_URL):
+                return False
+        # Give the headless page a moment to load cookies
+        for _ in range(8):
+            try:
+                chk = self.check_login_status()
+                if chk.get("logged_in"):
+                    with self._lock:
+                        self._logged_in = True
+                        self._verify_needed = False
+                        self._verify_reason = ""
+                    return True
+            except Exception:
+                pass
+            time.sleep(0.8)
+        return False
+
+    def show_for_verification(self, reason: str = "请完成抖音登录或安全验证") -> Dict[str, Any]:
+        with self._lock:
+            self._verify_needed = True
+            self._verify_reason = reason
+            if self._mode == "visible" and self._is_proc_alive():
+                return {"ok": True, "mode": "cdp_visible", "reason": reason}
+            ok = self._launch_locked(headless=False, url=DOUYIN_HOME_URL)
+            return {"ok": ok, "mode": "cdp_visible" if ok else "offline", "reason": reason, "error": self._last_error}
+
+    def check_login_status(self) -> Dict[str, Any]:
+        js = f"""
+        (async () => {{
+          {_DOUYIN_COMMON_JS}
+          try {{
+            const url = __ddBuildUrl("/aweme/v1/web/collects/list/", {{ cursor: 0, count: 1 }});
+            const r = await fetch(url, {{ credentials: "include" }});
+            const txt = await r.text();
+            let j = null;
+            try {{ j = __ddParseBig(txt); }} catch {{}}
+            if (r.status === 403 || r.status === 429) {{
+              return {{ logged_in: false, risk: "HTTP " + r.status + " 风控/限流" }};
+            }}
+            if (j && typeof j === "object") {{
+              const sc = Number(j.status_code);
+              if (sc === 0) return {{ logged_in: true, risk: "" }};
+              if ([8, 2154, 10000, 3002060, 2096].includes(sc)) {{
+                return {{ logged_in: false, risk: "抖音登录态异常 (code=" + sc + " " + (j.status_msg || "") + ")" }};
+              }}
+              if (j.verify_data || j.vc_type) {{
+                return {{ logged_in: false, risk: "触发抖音安全验证" }};
+              }}
+            }}
+            return {{ logged_in: false, risk: "" }};
+          }} catch (e) {{
+            return {{ logged_in: false, risk: "", error: String(e) }};
+          }}
+        }})()
+        """
+        res = self.eval_js(js, timeout=10.0)
+        out = res if isinstance(res, dict) else {"logged_in": False, "risk": ""}
+        with self._lock:
+            self._last_check_ts = time.time()
+            if out.get("logged_in"):
+                self._logged_in = True
+                self._verify_needed = False
+                self._verify_reason = ""
+            elif out.get("risk"):
+                if "code=8" in str(out.get("risk")):
+                    self._logged_in = False
+        return out
+
+    def fetch_detail_live(self, video_id: str, timeout: float = 12.0) -> Optional[Dict[str, Any]]:
+        vid = str(video_id or "").strip()
+        if not vid:
+            return None
+        js = f"""
+        (async () => {{
+          {_DOUYIN_COMMON_JS}
+          const url = __ddBuildUrl("/aweme/v1/web/aweme/detail/", {{ aweme_id: {json.dumps(vid)} }});
+          const r = await fetch(url, {{ credentials: "include" }});
+          const txt = await r.text();
+          let j = null;
+          try {{ j = __ddParseBig(txt); }} catch {{}}
+          if (r.status === 403 || r.status === 429) {{
+            return {{ ok: false, risk: true, error: "HTTP " + r.status + " 触发风控/限流" }};
+          }}
+          if (!j || typeof j !== "object") {{
+            return {{ ok: false, error: "详情接口返回为空" }};
+          }}
+          const sc = Number(j.status_code);
+          if ([8, 2154, 10000, 3002060, 2096].includes(sc)) {{
+            return {{ ok: false, risk: true, error: "抖音风控或登录态异常 (code=" + sc + " " + (j.status_msg || "") + ")" }};
+          }}
+          if (j.filter_detail && j.filter_detail.filter_reason) {{
+            return {{ ok: false, deleted: true, error: "原作品已失效或设为私密（" + j.filter_detail.filter_reason + "）" }};
+          }}
+          if (!j.aweme_detail) {{
+            if ([2, 10200, 2053].includes(sc) || (sc !== 8 && j.status_msg)) {{
+              return {{ ok: false, deleted: true, error: "原作品已删除或设为私密 (code=" + sc + ")" }};
+            }}
+            return {{ ok: false, error: "作品详情为空" }};
+          }}
+          return {{ ok: true, detail: j.aweme_detail }};
+        }})()
+        """
+        raw = self.eval_js(js, timeout=timeout)
+        if not isinstance(raw, dict):
+            return None
+        if raw.get("ok") and isinstance(raw.get("detail"), dict):
+            return _normalize_aweme_item(raw["detail"])
+        return {
+            "video_id": vid,
+            "deleted": bool(raw.get("deleted")),
+            "risk": bool(raw.get("risk")),
+            "error": str(raw.get("error") or ""),
+        }
+
+    def cleanup_action(self, video_id: str, aweme_type: int, do_uncollect: bool, do_unlike: bool) -> Dict[str, Any]:
+        js = f"""
+        (async () => {{
+          {_DOUYIN_COMMON_JS}
+          const postRetry = async (url, body) => {{
+            const sendOnce = async (forceCsrf) => {{
+              const tok = await __ddGetCsrf(url, forceCsrf);
+              const hdrs = {{
+                "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
+                "accept": "application/json, text/plain, */*",
+              }};
+              if (tok) hdrs["x-secsdk-csrf-token"] = tok;
+              const r = await fetch(url, {{ method: "POST", credentials: "include", headers: hdrs, body }});
+              const txt = await r.text();
+              let j = null;
+              try {{ j = __ddParseBig(txt); }} catch {{}}
+              return {{ status: r.status, ok: r.ok, json: j, text: txt }};
+            }};
+            let res = await sendOnce(false);
+            const sc = res.json ? Number(res.json.status_code) : NaN;
+            if (res.status === 403 || sc === 8) {{
+              await new Promise((r) => setTimeout(r, 700));
+              res = await sendOnce(true);
+            }}
+            return res;
+          }};
+          const isRisk = (res) => {{
+            if (res.status === 403 || res.status === 429) return "HTTP " + res.status + " 风控/限流";
+            if (res.json) {{
+              const sc = Number(res.json.status_code);
+              if (sc === 8) return "抖音登录态失效或令牌过期 (code=8 " + (res.json.status_msg || "用户未登录") + ")";
+              if ([2154, 10000, 3002060, 2096].includes(sc)) return "抖音风控异常 (code=" + sc + ")";
+              if (res.json.verify_data || res.json.vc_type) return "触发抖音安全验证";
+            }}
+            return "";
+          }};
+          let didUncollect = false, didUnlike = false;
+          const errors = [];
+          if ({json.dumps(bool(do_uncollect))}) {{
+            const url = __ddBuildUrl("/aweme/v1/web/aweme/collect/", {{}});
+            const body = new URLSearchParams({{ aweme_id: {json.dumps(str(video_id))}, aweme_type: {json.dumps(str(aweme_type or 0))}, action: "0" }}).toString();
+            const res = await postRetry(url, body);
+            const risk = isRisk(res);
+            if (risk) return {{ ok: false, paused: true, didUncollect, didUnlike, error: risk }};
+            if (res.ok && res.json && Number(res.json.status_code) === 0) didUncollect = true;
+            else errors.push("取消收藏失败(" + res.status + ")");
+          }}
+          if ({json.dumps(bool(do_unlike))}) {{
+            if ({json.dumps(bool(do_uncollect))}) await new Promise((r) => setTimeout(r, 650 + Math.floor(Math.random() * 450)));
+            const url = __ddBuildUrl("/aweme/v1/web/commit/item/digg/", {{}});
+            const body = new URLSearchParams({{ aweme_id: {json.dumps(str(video_id))}, item_type: "0", type: "0" }}).toString();
+            const res = await postRetry(url, body);
+            const risk = isRisk(res);
+            if (risk) return {{ ok: false, paused: true, didUncollect, didUnlike, error: risk }};
+            if (res.ok && res.json && Number(res.json.status_code) === 0) didUnlike = true;
+            else errors.push("取消点赞失败(" + res.status + ")");
+          }}
+          const fullyOk = (!{json.dumps(bool(do_uncollect))} || didUncollect) && (!{json.dumps(bool(do_unlike))} || didUnlike);
+          return {{ ok: fullyOk, paused: false, didUncollect, didUnlike, error: errors.join("；") }};
+        }})()
+        """
+        res = self.eval_js(js, timeout=22.0)
+        return res if isinstance(res, dict) else {"ok": False, "paused": False, "error": "本地窗口无响应"}
+
+    def list_collects_folders(self) -> List[Dict[str, Any]]:
+        js = f"""
+        (async () => {{
+          {_DOUYIN_COMMON_JS}
+          const out = [];
+          let cursor = 0;
+          for (let i = 0; i < 10; i++) {{
+            const url = __ddBuildUrl("/aweme/v1/web/collects/list/", {{ cursor, count: 50 }});
+            const r = await fetch(url, {{ credentials: "include" }});
+            const j = __ddParseBig(await r.text());
+            if (!j || Number(j.status_code) !== 0) break;
+            const list = j.collects_list || [];
+            for (const f of list) {{
+              out.push({{
+                collects_id: String(f.collects_id_str || f.collects_id || ""),
+                name: String(f.collects_name || "未命名收藏夹"),
+                total: Number(f.total_number || 0),
+              }});
+            }}
+            if (!j.has_more) break;
+            cursor = j.cursor || cursor + list.length;
+          }}
+          return out;
+        }})()
+        """
+        res = self.eval_js(js, timeout=18.0)
+        return res if isinstance(res, list) else []
+
+    def fetch_list_page(self, mode: str, collects_id: str = "", cursor: str = "0") -> Dict[str, Any]:
+        is_collects = (mode == "collects")
+        path = "/aweme/v1/web/collects/video/list/" if is_collects else "/aweme/v1/web/aweme/favorite/"
+        params: Dict[str, Any] = {"cursor": cursor, "count": 20}
+        if is_collects and collects_id:
+            params["collects_id"] = str(collects_id)
+        js = f"""
+        (async () => {{
+          {_DOUYIN_COMMON_JS}
+          const url = __ddBuildUrl({json.dumps(path)}, {json.dumps(params)});
+          const r = await fetch(url, {{ credentials: "include" }});
+          const j = __ddParseBig(await r.text());
+          if (r.status === 403 || r.status === 429) {{
+            return {{ ok: false, paused: true, error: "HTTP " + r.status + " 风控/限流" }};
+          }}
+          if (!j || typeof j !== "object") return {{ ok: false, error: "列表接口返回为空" }};
+          const sc = Number(j.status_code);
+          if ([8, 2154, 10000, 3002060, 2096].includes(sc)) {{
+            return {{ ok: false, paused: true, error: "抖音登录态异常 (code=" + sc + ")" }};
+          }}
+          const list = j.aweme_list || [];
+          const nextCursor = String(j.max_cursor ?? j.cursor ?? "");
+          return {{ ok: true, list, has_more: Boolean(j.has_more), next_cursor: nextCursor }};
+        }})()
+        """
+        raw = self.eval_js(js, timeout=20.0)
+        if not isinstance(raw, dict):
+            return {"ok": False, "items": [], "error": "本地窗口无响应"}
+        if not raw.get("ok"):
+            return raw
+        items: List[Dict[str, Any]] = []
+        for aw in (raw.get("list") or []):
+            norm = _normalize_aweme_item(aw)
+            if norm:
+                items.append(norm)
+        return {
+            "ok": True,
+            "items": items,
+            "has_more": bool(raw.get("has_more")),
+            "next_cursor": str(raw.get("next_cursor") or ""),
+        }
