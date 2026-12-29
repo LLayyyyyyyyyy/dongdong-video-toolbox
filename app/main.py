@@ -2433,7 +2433,7 @@ def health() -> Dict[str, Any]:
     return {
         "ok": True,
         "app_name": "东东视频下载工具箱",
-        "version": "2.1.0",
+        "version": "2.3.0",
         "ffmpeg": bool(get_ffmpeg_path()),
         "deno": bool(get_deno_path()),
         "auto_proxy": get_auto_proxy(),
@@ -2448,6 +2448,69 @@ def health() -> Dict[str, Any]:
 def extension_ping(page_url: str = "") -> Dict[str, Any]:
     touch_extension(page_url)
     return {"ok": True, "extension_connected": True, "ts": time.time()}
+
+
+DOUYIN_PROFILE_DIR = DATA_DIR / "douyin_profile"
+
+
+def _find_chromium_binary() -> str:
+    if os.name == "nt":
+        for env_key in ("PROGRAMFILES(X86)", "PROGRAMFILES", "LOCALAPPDATA"):
+            base = os.environ.get(env_key, "")
+            if not base:
+                continue
+            for rel in (
+                r"Microsoft\Edge\Application\msedge.exe",
+                r"Google\Chrome\Application\chrome.exe",
+            ):
+                cand = os.path.join(base, rel)
+                if os.path.isfile(cand):
+                    return cand
+    else:
+        for name in ("google-chrome", "chromium", "chromium-browser", "microsoft-edge"):
+            found = shutil.which(name)
+            if found:
+                return found
+    return ""
+
+
+@app.get("/api/douyin/login-status")
+def douyin_login_status() -> Dict[str, Any]:
+    last_seen = float(extension_heartbeat.get("last_seen", 0.0))
+    connected = (time.time() - last_seen) < 120.0 if last_seen > 0 else False
+    has_profile = DOUYIN_PROFILE_DIR.exists() and any(DOUYIN_PROFILE_DIR.iterdir())
+    return {
+        "ok": True,
+        "has_profile": has_profile,
+        "connected": connected,
+        "profile_dir": str(DOUYIN_PROFILE_DIR),
+    }
+
+
+@app.post("/api/douyin/login-open")
+def douyin_login_open() -> Dict[str, Any]:
+    target = "https://www.douyin.com/user/self?from_tab_name=main&showTab=like"
+    DOUYIN_PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+    ext_dir = BASE_DIR / "browser-extension"
+    browser = _find_chromium_binary()
+    if browser:
+        args = [
+            browser,
+            f"--user-data-dir={DOUYIN_PROFILE_DIR}",
+            f"--app={target}",
+            "--window-size=1200,820",
+            "--no-first-run",
+            "--no-default-browser-check",
+        ]
+        if ext_dir.is_dir():
+            args.append(f"--load-extension={ext_dir}")
+        try:
+            subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return {"ok": True, "mode": "standalone", "browser": browser, "url": target}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+    open_url_in_browser(target)
+    return {"ok": True, "mode": "system", "url": target}
 
 
 @app.post("/api/parse")

@@ -876,9 +876,125 @@
       margin-bottom: 8px;
       font-size: 12px;
     }
+
+    /* Anime Startup Splash Screen */
+    #splash-screen {
+      position: fixed;
+      inset: 0;
+      z-index: 99999;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(135deg, rgba(255, 240, 246, 0.96), rgba(235, 244, 255, 0.96));
+      backdrop-filter: blur(18px);
+      transition: opacity 0.45s ease, visibility 0.45s ease;
+      cursor: pointer;
+      overflow: hidden;
+    }
+    #splash-screen.hide {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+    .splash-bg {
+      position: absolute;
+      inset: -12px;
+      background: url('/static/assets/default_bg.jpg') center/cover no-repeat;
+      filter: blur(6px) brightness(1.04) saturate(1.12);
+      opacity: 0.42;
+      animation: splashZoom 2.4s ease-out forwards;
+    }
+    .splash-card {
+      position: relative;
+      z-index: 1;
+      text-align: center;
+      padding: 36px 46px;
+      border-radius: 26px;
+      background: rgba(255, 255, 255, 0.86);
+      border: 2px solid rgba(255, 255, 255, 0.95);
+      box-shadow: 0 24px 60px rgba(217, 56, 120, 0.18);
+      animation: splashPop 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+      max-width: 90vw;
+    }
+    .splash-avatar {
+      width: 112px;
+      height: 112px;
+      border-radius: 26px;
+      object-fit: cover;
+      box-shadow: 0 10px 28px rgba(236, 72, 153, 0.28);
+      border: 3px solid #fff;
+      margin-bottom: 14px;
+      animation: splashFloat 2.2s ease-in-out infinite;
+    }
+    .splash-title {
+      font-size: 24px;
+      font-weight: 900;
+      background: linear-gradient(90deg, #ec4899, #8b5cf6, #3b82f6);
+      -webkit-background-clip: text;
+      color: transparent;
+      margin-bottom: 6px;
+    }
+    .splash-ver {
+      display: inline-block;
+      padding: 3px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 800;
+      color: #d93878;
+      background: rgba(255, 95, 158, 0.14);
+      margin-bottom: 16px;
+    }
+    .splash-bar {
+      width: 240px;
+      max-width: 100%;
+      height: 7px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.08);
+      overflow: hidden;
+      margin: 0 auto 10px;
+    }
+    .splash-bar-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #f472b6, #a855f7, #60a5fa);
+      animation: splashLoad 1.65s ease-out forwards;
+    }
+    .splash-tip {
+      font-size: 12px;
+      color: #64748b;
+      font-weight: 600;
+    }
+    @keyframes splashPop {
+      from { opacity: 0; transform: scale(0.9) translateY(14px); }
+      to { opacity: 1; transform: scale(1) translateY(0); }
+    }
+    @keyframes splashFloat {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-6px); }
+    }
+    @keyframes splashZoom {
+      from { transform: scale(1.06); }
+      to { transform: scale(1); }
+    }
+    @keyframes splashLoad {
+      from { width: 8%; }
+      to { width: 100%; }
+    }
   </style>
 </head>
 <body>
+  <div id="splash-screen" onclick="hideSplashScreen()" title="点击跳过启动动画">
+    <div class="splash-bg"></div>
+    <div class="splash-card">
+      <img class="splash-avatar" src="/static/assets/app_icon.png" alt="东东看板娘" />
+      <div class="splash-title">东东视频下载工具箱</div>
+      <div class="splash-ver">v2.3 全离线版</div>
+      <div class="splash-bar"><div class="splash-bar-fill"></div></div>
+      <div class="splash-tip">正在唤醒可爱小助手…（点击任意处跳过）</div>
+    </div>
+  </div>
+
   <div id="bg-wallpaper"></div>
   <div id="bg-overlay"></div>
 
@@ -888,12 +1004,14 @@
       <div class="brand">
         <img class="brand-icon" src="/static/assets/app_icon.png" alt="东东图标" />
         <div>
-          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.1 全离线版</span></h1>
+          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.3 全离线版</span></h1>
           <div class="brand-sub">万人点赞收藏快速整理 · 无水印原画下载 · 全网视频抓包一键保存</div>
         </div>
       </div>
 
       <div class="top-actions">
+        <button id="btn-douyin-login" class="btn btn-pink btn-xs" onclick="openDouyinLogin()" title="打开独立精简抖音登录窗口，扫码登录后自动连接">📱 登录抖音</button>
+        <button class="btn btn-soft btn-xs" onclick="refreshAllData()" title="一键刷新整理台、分类、清理进度与连接状态">🔄 整体刷新</button>
         <span id="ext-status-pill" class="pill clickable" onclick="switchTab('settings')" title="点击查看浏览器插件安装与连接教程">
           <span class="dot"></span>
           <span id="ext-status-text">浏览器插件未连接</span>
@@ -2667,6 +2785,34 @@
         if (currentTab === 'tasks') loadTasks();
       }, 3000);
     })();
+    function hideSplashScreen() {
+      const el = $('splash-screen');
+      if (el) el.classList.add('hide');
+    }
+    setTimeout(hideSplashScreen, 1800);
+
+    async function openDouyinLogin() {
+      try {
+        const res = await api('/api/douyin/login-open', { method: 'POST' });
+        if (res && res.ok) {
+          toast('已弹出独立抖音登录窗口，扫码登录后即可自动后台工作', 'ok');
+        } else {
+          toast((res && res.error) || '打开抖音登录窗口失败', 'err');
+        }
+      } catch (e) { toast(e.message, 'err'); }
+    }
+
+    async function refreshAllData() {
+      try {
+        await Promise.allSettled([
+          loadHealth(),
+          loadTriageItems(),
+          loadCleanupStatus(),
+          loadTasks(),
+        ]);
+        toast('🔄 已完成整体刷新', 'ok');
+      } catch (_) {}
+    }
   </script>
 </body>
 </html>

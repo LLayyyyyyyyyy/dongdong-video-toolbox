@@ -6,13 +6,13 @@ SetCompressorDictSize 32
 !include "MUI2.nsh"
 
 !define APP_NAME "东东视频下载工具箱"
-!define APP_VERSION "2.1.0"
+!define APP_VERSION "2.3.0"
 !define APP_EXE "东东视频下载工具箱.exe"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\DongDongToolbox"
 
-Name "${APP_NAME} v2.1"
+Name "${APP_NAME} v2.3"
 !ifndef OUTFILE
-  !define OUTFILE "/home/antigravity/东东视频下载工具箱-v2.1-全离线安装程序.exe"
+  !define OUTFILE "/home/antigravity/东东视频下载工具箱-v2.3-全离线安装程序.exe"
 !endif
 !ifndef RUNTIME_DIR
   !define RUNTIME_DIR "/tmp/win_stage/runtime"
@@ -25,11 +25,9 @@ RequestExecutionLevel user
 !define MUI_ICON "app/static/assets/app.ico"
 !define MUI_UNICON "app/static/assets/app.ico"
 !define MUI_ABORTWARNING
-!define MUI_WELCOMEPAGE_TEXT "欢迎安装 ${APP_NAME} v2.1 全离线版！$\r$\n$\r$\n1. 全离线内置独立环境（Python 3.12 + FFmpeg + Deno + 全套高清解析组件），任意网络甚至断网环境都能秒装秒开。$\r$\n2. 安装前会自动关闭后台旧进程并清理旧版启动器/旧快捷方式，同时完整保留您原有的 data 与 downloads 视频数据。$\r$\n$\r$\n点击「下一步」选择安装路径即可开始。"
+!define MUI_WELCOMEPAGE_TEXT "欢迎安装 ${APP_NAME} v2.3 全离线版！$\r$\n$\r$\n1. 全离线内置独立环境（Python 3.12 + FFmpeg + Deno + 全套高清解析组件），任意网络甚至断网环境都能秒装秒开。$\r$\n2. 内置独立抖音登录窗口、后台静默清理进度条、开头/中间/结尾 3 格缩略图预览与二次元启动动画。$\r$\n3. 安装前会自动关闭旧进程并完整保留您原有的 data 与 downloads 视频数据。$\r$\n$\r$\n点击「下一步」选择安装路径即可开始。"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"
-!define MUI_FINISHPAGE_RUN_TEXT "立即启动 ${APP_NAME} v2.1"
-!define MUI_FINISHPAGE_SHOWREADME "$INSTDIR\README.md"
-!define MUI_FINISHPAGE_SHOWREADME_TEXT "查看插件 3 步安装说明 (README.md)"
+!define MUI_FINISHPAGE_RUN_TEXT "立即启动 ${APP_NAME} v2.3"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
