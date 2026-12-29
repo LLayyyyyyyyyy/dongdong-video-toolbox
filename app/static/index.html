@@ -1978,9 +1978,12 @@
     const thumbCache = new Map();
     const thumbQueue = [];
     let thumbActive = 0;
+    let thumbEpoch = 0;
     let thumbObserver = null;
 
     function attachThumbObserver(grid) {
+      thumbEpoch++;
+      thumbQueue.length = 0;
       if (thumbObserver) {
         thumbObserver.disconnect();
       }
@@ -1998,22 +2001,43 @@
             enqueueThumbLoad(Number(card.dataset.id), card);
           }
         });
-      }, { rootMargin: '180px 0px' });
+      }, { rootMargin: '240px 0px' });
       cards.forEach((c) => thumbObserver.observe(c));
     }
 
-    function applyThumbFrames(card, frames) {
-      if (!card || !Array.isArray(frames) || frames.length < 2) return;
+    function updateCardAuthorIfMissing(card, author) {
+      if (!card || !author) return;
+      const el = card.querySelector('.v-author');
+      if (el && (el.textContent.includes('未知作者') || !el.textContent.replace('@', '').trim())) {
+        el.textContent = '@' + author;
+        el.title = author;
+      }
+    }
+
+    function handleThumbImgError(img) {
+      const cell = img.closest('.thumb-cell');
+      const strip = img.closest('.thumb-strip');
+      if (cell) cell.remove();
+      if (strip) {
+        const left = strip.querySelectorAll('.thumb-cell').length;
+        if (left === 0) strip.remove();
+        else strip.style.gridTemplateColumns = `repeat(${left}, 1fr)`;
+      }
+    }
+
+    function applyThumbFrames(card, frames, author) {
+      updateCardAuthorIfMissing(card, author);
+      if (!card || !Array.isArray(frames) || frames.length < 1) return;
       const wrap = card.querySelector('.cover-wrap');
       if (!wrap || wrap.querySelector('.thumb-strip')) return;
-      const labels = frames.length === 3 ? ['开头', '中间', '结尾'] : ['开头', '结尾'];
+      const labels = frames.length === 3 ? ['开头', '中间', '结尾'] : (frames.length === 2 ? ['开头', '结尾'] : []);
       const strip = document.createElement('div');
       strip.className = 'thumb-strip';
       strip.style.gridTemplateColumns = `repeat(${frames.length}, 1fr)`;
       strip.innerHTML = frames.map((u, i) => `
         <div class="thumb-cell">
-          <img loading="lazy" src="${esc(u)}" alt="" onerror="this.closest('.thumb-strip')?.remove();" />
-          <span class="thumb-tag">${labels[i] || ''}</span>
+          <img loading="lazy" src="${esc(u)}" alt="" onerror="handleThumbImgError(this)" />
+          ${labels[i] ? `<span class="thumb-tag">${labels[i]}</span>` : ''}
         </div>
       `).join('');
       wrap.insertBefore(strip, wrap.firstChild);
@@ -2022,30 +2046,37 @@
     function enqueueThumbLoad(itemId, card) {
       if (!itemId || !card) return;
       if (thumbCache.has(itemId)) {
-        applyThumbFrames(card, thumbCache.get(itemId));
+        const cached = thumbCache.get(itemId);
+        applyThumbFrames(card, cached.frames, cached.author);
         return;
       }
-      thumbQueue.push({ itemId, card });
+      thumbQueue.push({ itemId, card, epoch: thumbEpoch });
       drainThumbQueue();
     }
 
     async function drainThumbQueue() {
-      while (thumbActive < 3 && thumbQueue.length > 0) {
+      while (thumbActive < 4 && thumbQueue.length > 0) {
         const job = thumbQueue.shift();
-        if (!job || !job.card.isConnected) continue;
+        if (!job || job.epoch !== thumbEpoch || !job.card.isConnected) continue;
         thumbActive++;
-        fetch(`/api/triage/thumbs?item_id=${job.itemId}`)
+        const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = ac ? setTimeout(() => ac.abort(), 15000) : null;
+        fetch(`/api/triage/thumbs?item_id=${job.itemId}`, ac ? { signal: ac.signal } : undefined)
           .then((r) => (r.ok ? r.json() : null))
           .then((data) => {
-            const frames = (data && Array.isArray(data.frames)) ? data.frames : [];
-            thumbCache.set(job.itemId, frames);
-            if (frames.length >= 2 && job.card.isConnected) {
-              applyThumbFrames(job.card, frames);
+            const frames = (data && Array.isArray(data.frames)) ? data.frames.filter(Boolean) : [];
+            const author = (data && data.author) ? String(data.author) : '';
+            if (frames.length > 0) {
+              thumbCache.set(job.itemId, { frames, author });
+            }
+            if (job.card.isConnected) {
+              applyThumbFrames(job.card, frames, author);
             }
           })
           .catch(() => {})
           .finally(() => {
-            thumbActive--;
+            if (timer) clearTimeout(timer);
+            thumbActive = Math.max(0, thumbActive - 1);
             drainThumbQueue();
           });
       }

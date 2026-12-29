@@ -822,34 +822,85 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
                 src = cand
 
         # If item was DOM-scraped without cover_url / video_candidates, fetch detail once & persist to DB
-        if not src and not cover_url and it.get("url"):
-            try:
-                det = fetch_douyin_detail(it["url"])
-                if det:
-                    if det.get("kind") == "note" and det.get("image_urls"):
-                        imgs = [str(u) for u in det["image_urls"] if u]
+        found_author = ""
+        if not src and not cover_url and (it.get("url") or it.get("video_id")):
+            det = None
+            if it.get("url"):
+                try:
+                    det = fetch_douyin_detail(it["url"])
+                except Exception:
+                    det = None
+            if det:
+                if det.get("kind") == "note" and det.get("image_urls"):
+                    imgs = [str(u) for u in det["image_urls"] if u]
+                    meta["image_urls"] = imgs
+                    new_cover = str(det.get("thumbnail") or (imgs[0] if imgs else ""))
+                    found_author = str(det.get("uploader") or "")
+                    with db_lock, get_conn() as conn:
+                        conn.execute(
+                            "UPDATE triage_items SET cover_url = CASE WHEN cover_url = '' THEN ? ELSE cover_url END, author = CASE WHEN author IN ('', '未知作者') AND ? != '' THEN ? ELSE author END, meta_json = ? WHERE id = ?",
+                            (new_cover, found_author, found_author, json.dumps(meta, ensure_ascii=False), item_id),
+                        )
+                        conn.commit()
+                    idxs = [0, len(imgs) // 2, len(imgs) - 1]
+                    picked: List[str] = []
+                    for k in idxs:
+                        pu = f"/api/triage/cover?url={urllib.parse.quote(imgs[k], safe='')}"
+                        if pu not in picked:
+                            picked.append(pu)
+                    return {"frames": picked, "source": "note_fetched", "author": found_author}
+                fmts = det.get("formats") or []
+                if fmts:
+                    cand = str(fmts[0].get("url") or "")
+                    if cand.startswith(("http://", "https://")) and _is_safe_cdn_url(cand):
+                        src = cand
+                        meta["video_candidates"] = [{"format_id": f.get("format_id", "dy"), "height": f.get("height", 0), "url": f.get("url", "")} for f in fmts[:3] if f.get("url")]
+                new_cover = str(det.get("thumbnail") or "")
+                found_author = str(det.get("uploader") or "")
+                if new_cover:
+                    cover_url = new_cover
+                    cover_proxy = f"/api/triage/cover?url={urllib.parse.quote(cover_url, safe='')}"
+                if new_cover or src:
+                    with db_lock, get_conn() as conn:
+                        conn.execute(
+                            "UPDATE triage_items SET cover_url = CASE WHEN cover_url = '' THEN ? ELSE cover_url END, author = CASE WHEN author IN ('', '未知作者') AND ? != '' THEN ? ELSE author END, duration = CASE WHEN duration = 0 THEN ? ELSE duration END, meta_json = ? WHERE id = ?",
+                            (new_cover, found_author, found_author, int(det.get("duration") or 0), json.dumps(meta, ensure_ascii=False), item_id),
+                        )
+                        conn.commit()
+                    if not it.get("duration") and det.get("duration"):
+                        it["duration"] = int(det["duration"])
+
+            # Fallback to logged-in browser extension bridge when unauthenticated fetch_douyin_detail fails or is rate-limited
+            if not src and not cover_url and it.get("video_id"):
+                try:
+                    live = request_live_douyin_detail(str(it["video_id"]), timeout=6.0)
+                except Exception:
+                    live = None
+                if live and not live.get("deleted"):
+                    found_author = str(live.get("author") or found_author)
+                    if live.get("image_urls"):
+                        imgs = [str(u) for u in live["image_urls"] if u]
                         meta["image_urls"] = imgs
-                        new_cover = str(det.get("thumbnail") or (imgs[0] if imgs else ""))
+                        new_cover = str(live.get("cover_url") or (imgs[0] if imgs else ""))
                         with db_lock, get_conn() as conn:
                             conn.execute(
                                 "UPDATE triage_items SET cover_url = CASE WHEN cover_url = '' THEN ? ELSE cover_url END, author = CASE WHEN author IN ('', '未知作者') AND ? != '' THEN ? ELSE author END, meta_json = ? WHERE id = ?",
-                                (new_cover, det.get("uploader") or "", det.get("uploader") or "", json.dumps(meta, ensure_ascii=False), item_id),
+                                (new_cover, found_author, found_author, json.dumps(meta, ensure_ascii=False), item_id),
                             )
                             conn.commit()
                         idxs = [0, len(imgs) // 2, len(imgs) - 1]
-                        picked: List[str] = []
+                        picked_live: List[str] = []
                         for k in idxs:
                             pu = f"/api/triage/cover?url={urllib.parse.quote(imgs[k], safe='')}"
-                            if pu not in picked:
-                                picked.append(pu)
-                        return {"frames": picked, "source": "note_fetched"}
-                    fmts = det.get("formats") or []
-                    if fmts:
-                        cand = str(fmts[0].get("url") or "")
+                            if pu not in picked_live:
+                                picked_live.append(pu)
+                        return {"frames": picked_live, "source": "note_bridge", "author": found_author}
+                    if live.get("video_candidates"):
+                        cand = str(live["video_candidates"][0].get("url") or "")
                         if cand.startswith(("http://", "https://")) and _is_safe_cdn_url(cand):
                             src = cand
-                            meta["video_candidates"] = [{"format_id": f.get("format_id", "dy"), "height": f.get("height", 0), "url": f.get("url", "")} for f in fmts[:3] if f.get("url")]
-                    new_cover = str(det.get("thumbnail") or "")
+                            meta["video_candidates"] = live["video_candidates"][:3]
+                    new_cover = str(live.get("cover_url") or "")
                     if new_cover:
                         cover_url = new_cover
                         cover_proxy = f"/api/triage/cover?url={urllib.parse.quote(cover_url, safe='')}"
@@ -857,13 +908,11 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
                         with db_lock, get_conn() as conn:
                             conn.execute(
                                 "UPDATE triage_items SET cover_url = CASE WHEN cover_url = '' THEN ? ELSE cover_url END, author = CASE WHEN author IN ('', '未知作者') AND ? != '' THEN ? ELSE author END, duration = CASE WHEN duration = 0 THEN ? ELSE duration END, meta_json = ? WHERE id = ?",
-                                (new_cover, det.get("uploader") or "", det.get("uploader") or "", int(det.get("duration") or 0), json.dumps(meta, ensure_ascii=False), item_id),
+                                (new_cover, found_author, found_author, int(live.get("duration") or 0), json.dumps(meta, ensure_ascii=False), item_id),
                             )
                             conn.commit()
-                        if not it.get("duration") and det.get("duration"):
-                            it["duration"] = int(det["duration"])
-            except Exception:
-                pass
+                        if not it.get("duration") and live.get("duration"):
+                            it["duration"] = int(live["duration"])
 
         ff = _find_ffmpeg_bin()
         if src and ff:
@@ -911,9 +960,9 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
                 if dst.is_file() and dst.stat().st_size > 100:
                     out_frames.append(f"/api/triage/thumb-file/{vid}/{i}.jpg")
             if out_frames:
-                return {"frames": out_frames, "source": "ffmpeg"}
+                return {"frames": out_frames, "source": "ffmpeg", "author": found_author}
 
-        return {"frames": [cover_proxy] if cover_proxy else [], "source": "cover" if cover_proxy else "none"}
+        return {"frames": [cover_proxy] if cover_proxy else [], "source": "cover" if cover_proxy else "none", "author": found_author}
 
     @router.get("/api/triage/preview-stream")
     def get_triage_preview_stream(item_id: int) -> Dict[str, Any]:
