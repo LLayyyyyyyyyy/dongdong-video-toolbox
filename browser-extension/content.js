@@ -2061,7 +2061,7 @@
 
   // Unified background bridge loop: processes live Douyin detail refreshes + safe cleanup
   async function runBridgeLoop() {
-    if (cleanupBusy || document.hidden) {
+    if (cleanupBusy) {
       clearTimeout(cleanupTimer);
       cleanupTimer = setTimeout(runBridgeLoop, 5000);
       return;
