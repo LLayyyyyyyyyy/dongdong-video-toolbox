@@ -2421,7 +2421,8 @@
             clean_uncollect: true,
           }),
         });
-        toast(`🗑 已直接加入 ${res.cleanup_queued || 0} 条「没用」视频去清理（不下载），请在上方看进度条`, 'ok');
+        toast(`🗑 已直接加入 ${res.cleanup_queued || 0} 条「没用」视频去清理（不下载），正在启动后台清理...`, 'ok');
+        api('/api/douyin/cleanup-worker-start', { method: 'POST' }).catch(() => {});
         loadCleanupStatus();
         loadTriageItems();
       } catch (e) { toast(e.message, 'err'); }
@@ -2507,7 +2508,11 @@
       } catch (_) {}
     }
     async function pauseCleanup() { await api('/api/cleanup/pause', { method: 'POST' }); loadCleanupStatus(); }
-    async function resumeCleanup() { await api('/api/cleanup/resume', { method: 'POST' }); loadCleanupStatus(); }
+    async function resumeCleanup() {
+      await api('/api/cleanup/resume', { method: 'POST' });
+      api('/api/douyin/cleanup-worker-start', { method: 'POST' }).catch(() => {});
+      loadCleanupStatus();
+    }
 
     // ---------- TAB 2: UNIVERSAL DOWNLOADER ----------
     let parsedMeta = null;
