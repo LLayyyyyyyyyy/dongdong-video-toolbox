@@ -948,6 +948,7 @@
             <input id="import-xlsx-input" type="file" accept=".xlsx,.csv" class="hidden" onchange="importTriageExcel(this.files[0]); this.value='';" />
           </div>
           <div class="btn-group">
+            <button id="btn-clean-all-delete" class="btn btn-danger btn-sm" onclick="cleanupAllDeleted()" title="直接把所有标记为「没用」的视频全部入队清理，不下载、不弹窗">🗑 清理全部没用 (<span id="delete-btn-count">0</span>)</button>
             <button class="btn btn-warn btn-sm" onclick="runCleanupTrial()" title="先试清理 3 条 marked 没用作品确认安全">🧪 试跑 3 条清理</button>
             <button id="btn-clean-dead" class="btn btn-soft btn-sm hidden" onclick="cleanupDeadItems()">🧹 一键清理失效 (<span id="dead-count-badge">0</span>)</button>
             <button class="btn btn-soft btn-sm" onclick="clearTriageScope('done')">🧹 清理已完成项</button>
@@ -1652,6 +1653,7 @@
       $('st-pending').textContent = st.pending || 0;
       $('st-keep').textContent = st.keep || 0;
       $('st-delete').textContent = st.delete || 0;
+      if ($('delete-btn-count')) $('delete-btn-count').textContent = st.delete || 0;
       $('st-downloaded').textContent = st.downloaded || 0;
       $('st-dead').textContent = st.dead || 0;
       $('badge-triage').textContent = st.pending > 0 ? st.pending : (st.all || 0);
@@ -2246,6 +2248,32 @@
         loadCleanupStatus();
         loadTasks();
         if (res.download_count > 0) switchTab('tasks');
+      } catch (e) { toast(e.message, 'err'); }
+    }
+
+    async function cleanupAllDeleted() {
+      const delCount = (triageState.stats && triageState.stats.delete) || 0;
+      if (!delCount) {
+        toast('当前没有标记为「没用」的视频需要清理', 'info');
+        return;
+      }
+      try {
+        const res = await api('/api/triage/execute', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            download_keep: false,
+            uncollect_after_keep: false,
+            unlike_after_keep: false,
+            cleanup_delete_items: true,
+            cleanup_dead_items: false,
+            clean_unlike: true,
+            clean_uncollect: true,
+          }),
+        });
+        toast(`🗑 已直接加入 ${res.cleanup_queued || 0} 条「没用」视频去清理（不下载），请在上方看进度条`, 'ok');
+        loadCleanupStatus();
+        loadTriageItems();
       } catch (e) { toast(e.message, 'err'); }
     }
 
