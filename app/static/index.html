@@ -2837,15 +2837,24 @@
     }
     setTimeout(hideSplashScreen, 1800);
 
+    let _douyinLoginCooldown = false;
     async function openDouyinLogin() {
+      if (_douyinLoginCooldown) return;
+      _douyinLoginCooldown = true;
+      const btn = $('btn-douyin-login');
+      if (btn) btn.disabled = true;
       try {
         const res = await api('/api/douyin/login-open', { method: 'POST' });
         if (res && res.ok) {
-          toast('已弹出独立抖音登录窗口，扫码登录后即可自动后台工作', 'ok');
+          toast('已打开抖音窗口（保持开着放后台即可自动清理）', 'ok');
         } else {
-          toast((res && res.error) || '打开抖音登录窗口失败', 'err');
+          toast((res && res.error) || '打开抖音窗口失败，请手动打开 douyin.com', 'err');
         }
       } catch (e) { toast(e.message, 'err'); }
+      setTimeout(() => {
+        _douyinLoginCooldown = false;
+        if (btn) btn.disabled = false;
+      }, 2000);
     }
 
     async function refreshAllData() {

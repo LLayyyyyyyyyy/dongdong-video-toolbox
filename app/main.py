@@ -2498,57 +2498,44 @@ def douyin_login_status() -> Dict[str, Any]:
 @app.post("/api/douyin/login-open")
 def douyin_login_open() -> Dict[str, Any]:
     target = "https://www.douyin.com/user/self?from_tab_name=main&showTab=like"
-    DOUYIN_PROFILE_DIR.mkdir(parents=True, exist_ok=True)
-    ext_dir = BASE_DIR / "browser-extension"
     browser = _find_chromium_binary()
     if browser:
+        # Open a real visible app window using the user's normal browser profile (no locked user-data-dir, no DETACHED_PROCESS)
         args = [
             browser,
-            f"--user-data-dir={DOUYIN_PROFILE_DIR}",
             f"--app={target}",
             "--window-size=1200,820",
-            "--no-first-run",
-            "--no-default-browser-check",
+            "--new-window",
         ]
-        if ext_dir.is_dir():
-            args.append(f"--load-extension={ext_dir}")
         try:
-            cf = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-            subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=cf)
-            return {"ok": True, "mode": "standalone", "browser": browser, "url": target}
-        except Exception as e:
-            return {"ok": False, "error": f"启动独立窗口失败: {e}"}
+            proc = subprocess.Popen(args, close_fds=True)
+            time.sleep(0.25)
+            rc = proc.poll()
+            if rc is not None and rc != 0:
+                raise RuntimeError(f"browser exited with code {rc}")
+            return {"ok": True, "mode": "app_window", "browser": browser, "url": target}
+        except Exception:
+            pass
+    try:
+        if os.name == "nt":
+            os.startfile(target)  # type: ignore[attr-defined]
+            return {"ok": True, "mode": "startfile", "url": target}
+    except Exception as e:
+        return {"ok": False, "error": f"无法打开抖音窗口: {e}"}
     open_url_in_browser(target)
     return {"ok": True, "mode": "system", "url": target}
 
 
 @app.post("/api/douyin/cleanup-worker-start")
 def douyin_cleanup_worker_start() -> Dict[str, Any]:
-    """Start a hidden headless Edge/Chrome window using saved douyin_profile so cleanup runs without keeping a visible tab open."""
-    if not (DOUYIN_PROFILE_DIR.exists() and any(DOUYIN_PROFILE_DIR.iterdir())):
-        return {"ok": False, "error": "尚未登录独立抖音窗口，请先点左上角「登录抖音」扫码登录一次"}
-    browser = _find_chromium_binary()
-    if not browser:
-        return {"ok": False, "error": "未找到 Edge/Chrome 浏览器"}
-    ext_dir = BASE_DIR / "browser-extension"
-    target = "https://www.douyin.com/user/self?from_tab_name=main&showTab=like"
-    args = [
-        browser,
-        f"--user-data-dir={DOUYIN_PROFILE_DIR}",
-        "--headless=new",
-        "--disable-gpu",
-        "--no-first-run",
-        "--no-default-browser-check",
-        target,
-    ]
-    if ext_dir.is_dir():
-        args.append(f"--load-extension={ext_dir}")
-    try:
-        cf = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=cf)
-        return {"ok": True, "mode": "headless", "browser": browser}
-    except Exception as e:
-        return {"ok": False, "error": f"启动后台静默清理失败: {e}"}
+    """Check whether a Douyin tab is already connected; avoid spawning hidden headless windows that lock the profile."""
+    douyin_last = float(extension_heartbeat.get("douyin_last_seen", 0.0))
+    if douyin_last > 0 and (time.time() - douyin_last) < 35.0:
+        return {"ok": True, "mode": "tab_connected"}
+    return {
+        "ok": False,
+        "error": "未检测到已连接的抖音网页，请先点击左上角「📱 登录抖音」打开抖音页面（保持开着放后台即可自动清理）",
+    }
 
 
 @app.post("/api/parse")
