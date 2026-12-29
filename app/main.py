@@ -84,14 +84,17 @@ archive_lock = threading.Lock()
 index_lock = threading.Lock()
 backup_lock = threading.Lock()
 cleanup_paused_state: Dict[str, Any] = {"paused": False, "reason": ""}
-extension_heartbeat: Dict[str, Any] = {"last_seen": 0.0, "page_url": ""}
+extension_heartbeat: Dict[str, Any] = {"last_seen": 0.0, "douyin_last_seen": 0.0, "page_url": ""}
 pending_detail_requests: Dict[str, Dict[str, Any]] = {}
 
 
 def touch_extension(page_url: str = "") -> None:
-    extension_heartbeat["last_seen"] = time.time()
+    now = time.time()
+    extension_heartbeat["last_seen"] = now
     if page_url:
         extension_heartbeat["page_url"] = page_url
+        if "douyin.com" in page_url.lower():
+            extension_heartbeat["douyin_last_seen"] = now
 
 
 def request_live_douyin_detail(video_id: str, timeout: float = 15.0) -> Optional[Dict[str, Any]]:
@@ -2429,18 +2432,23 @@ def run_download_task(task_id: str, req: DownloadRequest) -> None:
 def health() -> Dict[str, Any]:
     s = load_settings()
     last_seen = float(extension_heartbeat.get("last_seen", 0.0))
-    ext_ok = (time.time() - last_seen) < 120.0 if last_seen > 0 else False
+    douyin_last_seen = float(extension_heartbeat.get("douyin_last_seen", 0.0))
+    now = time.time()
+    ext_ok = (now - last_seen) < 120.0 if last_seen > 0 else False
+    douyin_ok = (now - douyin_last_seen) < 35.0 if douyin_last_seen > 0 else False
     return {
         "ok": True,
         "app_name": "东东视频下载工具箱",
-        "version": "2.4.0",
+        "version": "2.4.1",
         "ffmpeg": bool(get_ffmpeg_path()),
         "deno": bool(get_deno_path()),
         "auto_proxy": get_auto_proxy(),
         "download_dir": s.get("download_dir", str(DOWNLOAD_DIR)),
         "extension_dir": str(BASE_DIR / "browser-extension"),
         "extension_connected": ext_ok,
+        "douyin_tab_connected": douyin_ok,
         "extension_last_seen": last_seen,
+        "douyin_last_seen": douyin_last_seen,
     }
 
 
@@ -3189,6 +3197,12 @@ def get_cleanup_status() -> Dict[str, Any]:
     with db_lock, get_conn() as conn:
         rows = conn.execute("SELECT status, COUNT(*) as cnt FROM cleanup_queue GROUP BY status").fetchall()
         counts = {r["status"]: r["cnt"] for r in rows}
+        err_row = conn.execute(
+            "SELECT error FROM cleanup_queue WHERE status IN ('paused', 'failed') AND error != '' ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+    douyin_last = float(extension_heartbeat.get("douyin_last_seen", 0.0))
+    now = time.time()
+    douyin_connected = (now - douyin_last) < 35.0 if douyin_last > 0 else False
     return {
         "paused": cleanup_paused_state["paused"],
         "reason": cleanup_paused_state["reason"],
@@ -3197,6 +3211,9 @@ def get_cleanup_status() -> Dict[str, Any]:
         "paused_count": counts.get("paused", 0),
         "failed": counts.get("failed", 0),
         "backup_exists": UNFAV_HISTORY_FILE.exists(),
+        "douyin_tab_connected": douyin_connected,
+        "douyin_tab_age": int(now - douyin_last) if douyin_last > 0 else -1,
+        "last_error": err_row["error"] if err_row else "",
     }
 
 

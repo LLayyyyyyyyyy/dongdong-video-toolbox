@@ -1118,13 +1118,13 @@
           <select id="f-source" onchange="reloadTriageFromPage1()">
             <option value="">全部来源（喜欢/收藏夹）</option>
           </select>
-          <select id="f-kind" onchange="reloadTriageFromPage1()">
+          <select id="f-kind" onchange="syncKindPills(this.value); reloadTriageFromPage1()">
             <option value="">全部类型</option>
             <option value="video">🎬 视频</option>
             <option value="note">🖼️ 图文</option>
           </select>
           <div class="btn-group" id="kind-quick-pills" style="gap:4px;">
-            <button type="button" class="btn btn-soft btn-xs" data-kind="" onclick="setKindFilter('')">全部</button>
+            <button type="button" class="btn btn-pink btn-xs" data-kind="" onclick="setKindFilter('')">全部</button>
             <button type="button" class="btn btn-soft btn-xs" data-kind="video" onclick="setKindFilter('video')">🎬 视频</button>
             <button type="button" class="btn btn-soft btn-xs" data-kind="note" onclick="setKindFilter('note')">🖼️ 图文</button>
           </div>
@@ -2503,16 +2503,20 @@
           $('cleanup-strip-pct').style.color = isDone ? '#15803d' : (st.paused ? '#b91c1c' : '#b45309');
         }
 
+        const hasPending = pending > 0;
+        const douyinOnline = st.douyin_tab_connected !== false;
         if (st.paused) {
           $('cleanup-strip-title').textContent = `⏸ 自动清理已暂停（${st.reason || '手动/保护'}）`;
         } else if (isDone) {
           $('cleanup-strip-title').textContent = '✅ 清理任务全部完成！';
+        } else if (hasPending && !douyinOnline) {
+          $('cleanup-strip-title').textContent = '⚠️ 等待抖音网页连接（请先点「📱 登录抖音」或打开任意抖音页面按 F5，放后台即可自动清理）：';
         } else {
           $('cleanup-strip-title').textContent = '🧹 正在后台静默清理（4~6 秒/条防风控）：';
         }
 
         const etaSec = pending * 5;
-        const etaText = pending > 0
+        const etaText = (pending > 0 && douyinOnline)
           ? (etaSec < 60 ? ` · 预计剩余约 ${etaSec} 秒` : ` · 预计剩余约 ${Math.ceil(etaSec / 60)} 分钟`)
           : '';
         $('cleanup-strip-detail').textContent = `已清理 ${done} / ${total} · 待清理 ${pending} · 暂停 ${pausedCnt} · 失败 ${failed}${etaText}`;
@@ -2523,8 +2527,31 @@
     async function pauseCleanup() { await api('/api/cleanup/pause', { method: 'POST' }); loadCleanupStatus(); }
     async function resumeCleanup() {
       await api('/api/cleanup/resume', { method: 'POST' });
-      api('/api/douyin/cleanup-worker-start', { method: 'POST' }).catch(() => {});
+      try {
+        const wRes = await api('/api/douyin/cleanup-worker-start', { method: 'POST' });
+        if (wRes && wRes.ok) toast('▶ 已继续清理，后台静默窗口已启动', 'ok');
+        else toast((wRes && wRes.error) || '已恢复队列，请确保已「登录抖音」或开着一个抖音网页', 'err');
+      } catch (we) {
+        toast(`已恢复队列（${we.message}）`, 'err');
+      }
       loadCleanupStatus();
+    }
+
+    function syncKindPills(kind) {
+      const val = kind || '';
+      document.querySelectorAll('#kind-quick-pills button').forEach((b) => {
+        const active = (b.dataset.kind || '') === val;
+        b.classList.toggle('btn-pink', active);
+        b.classList.toggle('btn-soft', !active);
+      });
+    }
+
+    function setKindFilter(kind) {
+      const val = kind || '';
+      const sel = $('f-kind');
+      if (sel) sel.value = val;
+      syncKindPills(val);
+      reloadTriageFromPage1();
     }
 
     // ---------- TAB 2: UNIVERSAL DOWNLOADER ----------
@@ -2824,7 +2851,7 @@
     async function refreshAllData() {
       try {
         await Promise.allSettled([
-          loadHealth(),
+          refreshHealth(),
           loadTriageItems(),
           loadCleanupStatus(),
           loadTasks(),
