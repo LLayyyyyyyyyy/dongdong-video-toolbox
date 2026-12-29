@@ -2433,7 +2433,7 @@ def health() -> Dict[str, Any]:
     return {
         "ok": True,
         "app_name": "东东视频下载工具箱",
-        "version": "2.3.0",
+        "version": "2.4.0",
         "ffmpeg": bool(get_ffmpeg_path()),
         "deno": bool(get_deno_path()),
         "auto_proxy": get_auto_proxy(),
@@ -2505,12 +2505,42 @@ def douyin_login_open() -> Dict[str, Any]:
         if ext_dir.is_dir():
             args.append(f"--load-extension={ext_dir}")
         try:
-            subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            cf = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=cf)
             return {"ok": True, "mode": "standalone", "browser": browser, "url": target}
         except Exception as e:
-            return {"ok": False, "error": str(e)}
+            return {"ok": False, "error": f"启动独立窗口失败: {e}"}
     open_url_in_browser(target)
     return {"ok": True, "mode": "system", "url": target}
+
+
+@app.post("/api/douyin/cleanup-worker-start")
+def douyin_cleanup_worker_start() -> Dict[str, Any]:
+    """Start a hidden headless Edge/Chrome window using saved douyin_profile so cleanup runs without keeping a visible tab open."""
+    if not (DOUYIN_PROFILE_DIR.exists() and any(DOUYIN_PROFILE_DIR.iterdir())):
+        return {"ok": False, "error": "尚未登录独立抖音窗口，请先点左上角「登录抖音」扫码登录一次"}
+    browser = _find_chromium_binary()
+    if not browser:
+        return {"ok": False, "error": "未找到 Edge/Chrome 浏览器"}
+    ext_dir = BASE_DIR / "browser-extension"
+    target = "https://www.douyin.com/user/self?from_tab_name=main&showTab=like"
+    args = [
+        browser,
+        f"--user-data-dir={DOUYIN_PROFILE_DIR}",
+        "--headless=new",
+        "--disable-gpu",
+        "--no-first-run",
+        "--no-default-browser-check",
+        target,
+    ]
+    if ext_dir.is_dir():
+        args.append(f"--load-extension={ext_dir}")
+    try:
+        cf = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=cf)
+        return {"ok": True, "mode": "headless", "browser": browser}
+    except Exception as e:
+        return {"ok": False, "error": f"启动后台静默清理失败: {e}"}
 
 
 @app.post("/api/parse")

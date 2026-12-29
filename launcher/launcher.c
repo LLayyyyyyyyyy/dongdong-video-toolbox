@@ -6,7 +6,7 @@
 #include <wchar.h>
 #include <string.h>
 
-#define APP_TITLE_W L"东东视频下载工具箱 v2.3"
+#define APP_TITLE_W L"东东视频下载工具箱 v2.4"
 
 static int dir_exists_w(const wchar_t *path) {
     DWORD a = GetFileAttributesW(path);

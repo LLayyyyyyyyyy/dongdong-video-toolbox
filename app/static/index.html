@@ -989,7 +989,7 @@
     <div class="splash-card">
       <img class="splash-avatar" src="/static/assets/app_icon.png" alt="东东看板娘" />
       <div class="splash-title">东东视频下载工具箱</div>
-      <div class="splash-ver">v2.3 全离线版</div>
+      <div class="splash-ver">v2.4 全离线版</div>
       <div class="splash-bar"><div class="splash-bar-fill"></div></div>
       <div class="splash-tip">正在唤醒可爱小助手…（点击任意处跳过）</div>
     </div>
@@ -1004,21 +1004,21 @@
       <div class="brand">
         <img class="brand-icon" src="/static/assets/app_icon.png" alt="东东图标" />
         <div>
-          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.3 全离线版</span></h1>
-          <div class="brand-sub">万人点赞收藏快速整理 · 无水印原画下载 · 全网视频抓包一键保存</div>
+          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.4 全离线版</span></h1>
         </div>
       </div>
 
       <div class="top-actions">
         <button id="btn-douyin-login" class="btn btn-pink btn-xs" onclick="openDouyinLogin()" title="打开独立精简抖音登录窗口，扫码登录后自动连接">📱 登录抖音</button>
-        <button class="btn btn-soft btn-xs" onclick="refreshAllData()" title="一键刷新整理台、分类、清理进度与连接状态">🔄 整体刷新</button>
+        <button class="btn btn-soft btn-xs" onclick="refreshAllData()" title="一键刷新整理台、分类、清理进度与连接状态">🔄 刷新</button>
+        <button class="btn btn-soft btn-xs" onclick="document.getElementById('theme-strip-box').classList.toggle('hidden')" title="展开/收起外观与背景设置">🎨 外观</button>
         <span id="ext-status-pill" class="pill clickable" onclick="switchTab('settings')" title="点击查看浏览器插件安装与连接教程">
           <span class="dot"></span>
           <span id="ext-status-text">浏览器插件未连接</span>
         </span>
 
-        <div class="theme-strip" title="随时切换背景图片或调整卡片透明度">
-          <button class="btn btn-soft btn-xs" onclick="document.getElementById('bg-upload-input').click()">🎨 换背景</button>
+        <div id="theme-strip-box" class="theme-strip hidden" title="随时切换背景图片或调整卡片透明度">
+          <button class="btn btn-soft btn-xs" onclick="document.getElementById('bg-upload-input').click()">换背景</button>
           <input id="bg-upload-input" type="file" accept=".jpg,.jpeg,.png,.webp" class="hidden" onchange="uploadWallpaper(this.files[0])" />
           <span style="color:var(--muted)">透光</span>
           <input id="opacity-slider" type="range" min="40" max="96" value="88" oninput="previewOpacity(this.value)" onchange="saveThemePrefs()" />
@@ -1071,9 +1071,10 @@
             </div>
           </div>
           <div class="btn-group">
-            <button id="btn-pause-cleanup" class="btn btn-soft btn-xs" onclick="pauseCleanup()">⏸ 暂停清理</button>
-            <button id="btn-resume-cleanup" class="btn btn-success btn-xs" onclick="resumeCleanup()">▶ 继续清理</button>
-            <a class="btn btn-soft btn-xs" href="/api/cleanup/history-xlsx">📥 清理备份 Excel</a>
+            <button class="btn btn-soft btn-xs" onclick="openDouyinLogin()" title="打开抖音喜欢/收藏页面实时核验是否已清理完成">🔍 核验抖音</button>
+            <button id="btn-pause-cleanup" class="btn btn-soft btn-xs" onclick="pauseCleanup()">⏸ 暂停</button>
+            <button id="btn-resume-cleanup" class="btn btn-success btn-xs" onclick="resumeCleanup()">▶ 继续</button>
+            <a class="btn btn-soft btn-xs" href="/api/cleanup/history-xlsx">📥 备份</a>
           </div>
         </div>
 
