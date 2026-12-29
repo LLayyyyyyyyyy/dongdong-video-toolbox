@@ -122,6 +122,9 @@ class BridgeDetailResponse(BaseModel):
     title: str = ""
     author: str = ""
     author_id: str = ""
+    cover_url: str = ""
+    duration: int = 0
+    digg_count: int = 0
     kind: str = "video"
     aweme_type: int = 0
     video_candidates: Optional[List[Dict[str, Any]]] = None
@@ -913,6 +916,15 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
                             conn.commit()
                         if not it.get("duration") and live.get("duration"):
                             it["duration"] = int(live["duration"])
+                elif live and live.get("deleted"):
+                    dead_reason = str(live.get("error") or "原作品已删除或设为私密")
+                    with db_lock, get_conn() as conn:
+                        conn.execute(
+                            "UPDATE triage_items SET download_status = 'deleted_or_private' WHERE id = ?",
+                            (item_id,),
+                        )
+                        conn.commit()
+                    return {"frames": [], "source": "deleted", "deleted": True, "error": dead_reason}
 
         ff = _find_ffmpeg_bin()
         if src and ff:
@@ -1016,13 +1028,83 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
         if not stream_raw and meta.get("video_candidates"):
             stream_raw = meta["video_candidates"][0].get("url") or ""
 
+        live_err = ""
         if not stream_raw and it.get("video_id"):
             live = request_live_douyin_detail(it["video_id"], timeout=10.0)
-            if live and live.get("video_candidates"):
-                stream_raw = live["video_candidates"][0].get("url") or ""
+            if live:
+                if live.get("deleted"):
+                    dead_reason = str(live.get("error") or "原作品已删除或设为私密")
+                    with db_lock, get_conn() as conn:
+                        conn.execute(
+                            "UPDATE triage_items SET download_status = 'deleted_or_private' WHERE id = ?",
+                            (item_id,),
+                        )
+                        conn.commit()
+                    raise HTTPException(status_code=400, detail=f"⚠️ 已确认失效：{dead_reason}")
+                if live.get("error") and not live.get("image_urls") and not live.get("video_candidates"):
+                    live_err = str(live.get("error"))
+                l_author = str(live.get("author") or it["author"] or "未知作者")
+                l_author_id = str(live.get("author_id") or it.get("author_id") or "")
+                l_cover = str(live.get("cover_url") or "")
+                l_dur = int(live.get("duration") or 0)
+                l_digg = int(live.get("digg_count") or 0)
+                if live.get("image_urls"):
+                    imgs = [str(u) for u in live["image_urls"] if u]
+                    meta["image_urls"] = imgs
+                    if live.get("audio_url"):
+                        meta["audio_url"] = str(live["audio_url"])
+                    if not l_cover and imgs:
+                        l_cover = imgs[0]
+                    with db_lock, get_conn() as conn:
+                        conn.execute(
+                            """
+                            UPDATE triage_items
+                            SET kind = 'note',
+                                cover_url = CASE WHEN cover_url = '' THEN ? ELSE cover_url END,
+                                author = CASE WHEN author IN ('', '未知作者') AND ? != '' THEN ? ELSE author END,
+                                author_id = CASE WHEN author_id = '' AND ? != '' THEN ? ELSE author_id END,
+                                digg_count = CASE WHEN digg_count = 0 AND ? > 0 THEN ? ELSE digg_count END,
+                                meta_json = ?
+                            WHERE id = ?
+                            """,
+                            (l_cover, l_author, l_author, l_author_id, l_author_id, l_digg, l_digg, json.dumps(meta, ensure_ascii=False), item_id),
+                        )
+                        conn.commit()
+                    return {
+                        "kind": "note",
+                        "images": [f"/api/triage/cover?url={urllib.parse.quote(u, safe='')}" for u in imgs],
+                        "audio_url": f"/api/triage/proxy-media?url={urllib.parse.quote(str(live['audio_url']), safe='')}" if live.get("audio_url") else "",
+                        "title": live.get("title") or it["title"],
+                        "author": l_author,
+                        "url": it["url"],
+                    }
+                if live.get("video_candidates"):
+                    stream_raw = live["video_candidates"][0].get("url") or ""
+                    meta["video_candidates"] = live["video_candidates"][:3]
+                    with db_lock, get_conn() as conn:
+                        conn.execute(
+                            """
+                            UPDATE triage_items
+                            SET cover_url = CASE WHEN cover_url = '' THEN ? ELSE cover_url END,
+                                author = CASE WHEN author IN ('', '未知作者') AND ? != '' THEN ? ELSE author END,
+                                author_id = CASE WHEN author_id = '' AND ? != '' THEN ? ELSE author_id END,
+                                duration = CASE WHEN duration = 0 AND ? > 0 THEN ? ELSE duration END,
+                                digg_count = CASE WHEN digg_count = 0 AND ? > 0 THEN ? ELSE digg_count END,
+                                meta_json = ?
+                            WHERE id = ?
+                            """,
+                            (l_cover, l_author, l_author, l_author_id, l_author_id, l_dur, l_dur, l_digg, l_digg, json.dumps(meta, ensure_ascii=False), item_id),
+                        )
+                        conn.commit()
 
         if not stream_raw:
-            raise HTTPException(status_code=400, detail="无法获取该作品预览地址（可能已被原博主删除或需要刷新登录）")
+            if live_err:
+                raise HTTPException(status_code=400, detail=f"暂未读取到预览（非确认失效）：{live_err}")
+            douyin_last = float(deps.get("extension_heartbeat", {}).get("douyin_last_seen", 0.0)) if isinstance(deps.get("extension_heartbeat"), dict) else 0.0
+            raise HTTPException(
+                status_code=400,
+                detail="无法获取该作品预览地址（可能是抖音接口限流/需保持 Chrome 抖音网页打开，或原作品已被删除）",
+            )
 
         return {
             "kind": "video",
