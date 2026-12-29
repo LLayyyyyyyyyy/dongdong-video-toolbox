@@ -544,11 +544,10 @@ async function runBackgroundCleanupTick() {
     nextDelay = minD + Math.floor(Math.random() * (maxD - minD));
 
     const res = await executeBgCleanupJob(job);
-    await apiJson("/api/cleanup/report", {
+    await apiJson(`/api/cleanup/${job.id}/report`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        id: job.id,
         status: res.paused ? "paused" : (res.ok ? "done" : "failed"),
         did_uncollect: Boolean(res.didUncollect),
         did_unlike: Boolean(res.didUnlike),
