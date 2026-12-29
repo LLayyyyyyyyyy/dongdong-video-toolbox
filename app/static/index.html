@@ -421,6 +421,31 @@
       background: rgba(254, 226, 226, 0.94);
       border-color: rgba(239, 68, 68, 0.45);
     }
+    .cleanup-strip.done {
+      background: rgba(220, 252, 231, 0.94);
+      border-color: rgba(22, 163, 74, 0.45);
+    }
+    .cleanup-progress-track {
+      width: 100%;
+      height: 8px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.1);
+      overflow: hidden;
+      margin-top: 6px;
+    }
+    .cleanup-progress-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #f59e0b, #ec4899, #8b5cf6);
+      transition: width 0.4s ease;
+    }
+    .cleanup-strip.done .cleanup-progress-fill {
+      background: linear-gradient(90deg, #22c55e, #10b981);
+    }
+    .cleanup-strip.paused .cleanup-progress-fill {
+      background: #ef4444;
+    }
 
     /* Video Card Grid */
     .triage-grid {
@@ -917,9 +942,15 @@
         </div>
 
         <div id="cleanup-strip" class="cleanup-strip hidden">
-          <div>
-            <b id="cleanup-strip-title">🧹 自动清理进度：</b>
-            <span id="cleanup-strip-detail">待清理 0 · 已完成 0</span>
+          <div style="flex:1;min-width:240px;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <b id="cleanup-strip-title">🧹 自动清理进度：</b>
+              <span id="cleanup-strip-detail">待清理 0 · 已完成 0</span>
+              <span id="cleanup-strip-pct" style="font-weight:800;color:#b45309;">0%</span>
+            </div>
+            <div class="cleanup-progress-track">
+              <div id="cleanup-progress-fill" class="cleanup-progress-fill"></div>
+            </div>
           </div>
           <div class="btn-group">
             <button id="btn-pause-cleanup" class="btn btn-soft btn-xs" onclick="pauseCleanup()">⏸ 暂停清理</button>
@@ -2316,18 +2347,44 @@
     async function loadCleanupStatus() {
       try {
         const st = await api('/api/cleanup/status');
-        const total = (st.pending || 0) + (st.done || 0) + (st.paused_count || 0) + (st.failed || 0);
+        const pending = st.pending || 0;
+        const done = st.done || 0;
+        const pausedCnt = st.paused_count || 0;
+        const failed = st.failed || 0;
+        const total = pending + done + pausedCnt + failed;
         const strip = $('cleanup-strip');
         if (total === 0) {
           strip.classList.add('hidden');
           return;
         }
+        const pct = Math.min(100, Math.round((done / total) * 100));
+        const isDone = pending === 0 && pausedCnt === 0 && !st.paused && done > 0;
         strip.classList.remove('hidden');
         strip.classList.toggle('paused', Boolean(st.paused));
-        $('cleanup-strip-title').textContent = st.paused ? `⏸ 自动清理已暂停（${st.reason || '手动/保护'}）` : '🧹 自动清理运行中：';
-        $('cleanup-strip-detail').textContent = `待清理 ${st.pending} · 已清理 ${st.done} · 暂停 ${st.paused_count} · 失败 ${st.failed}`;
-        $('btn-pause-cleanup').classList.toggle('hidden', Boolean(st.paused));
-        $('btn-resume-cleanup').classList.toggle('hidden', !st.paused && !st.paused_count && !st.failed);
+        strip.classList.toggle('done', isDone);
+
+        const fill = $('cleanup-progress-fill');
+        if (fill) fill.style.width = `${pct}%`;
+        if ($('cleanup-strip-pct')) {
+          $('cleanup-strip-pct').textContent = `${pct}%`;
+          $('cleanup-strip-pct').style.color = isDone ? '#15803d' : (st.paused ? '#b91c1c' : '#b45309');
+        }
+
+        if (st.paused) {
+          $('cleanup-strip-title').textContent = `⏸ 自动清理已暂停（${st.reason || '手动/保护'}）`;
+        } else if (isDone) {
+          $('cleanup-strip-title').textContent = '✅ 清理任务全部完成！';
+        } else {
+          $('cleanup-strip-title').textContent = '🧹 正在后台静默清理（4~6 秒/条防风控）：';
+        }
+
+        const etaSec = pending * 5;
+        const etaText = pending > 0
+          ? (etaSec < 60 ? ` · 预计剩余约 ${etaSec} 秒` : ` · 预计剩余约 ${Math.ceil(etaSec / 60)} 分钟`)
+          : '';
+        $('cleanup-strip-detail').textContent = `已清理 ${done} / ${total} · 待清理 ${pending} · 暂停 ${pausedCnt} · 失败 ${failed}${etaText}`;
+        $('btn-pause-cleanup').classList.toggle('hidden', Boolean(st.paused) || isDone);
+        $('btn-resume-cleanup').classList.toggle('hidden', !st.paused && !pausedCnt && !failed);
       } catch (_) {}
     }
     async function pauseCleanup() { await api('/api/cleanup/pause', { method: 'POST' }); loadCleanupStatus(); }

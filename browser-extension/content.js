@@ -2100,29 +2100,16 @@
 
       const items = cleanup.items || [];
       if (!items.length) return;
+      if (cleanup.mode !== "tab_click") return; // Handled directly by background.js service worker
       const job = items[0];
 
-      let actRes;
-      if (cleanup.mode === "tab_click") {
-        actRes = await sendMsg({
-          type: "TAB_CLICK_CLEANUP",
-          videoId: job.video_id,
-          url: job.url,
-          doUncollect: Boolean(job.do_uncollect),
-          doUnlike: Boolean(job.do_unlike),
-        });
-      } else {
-        actRes = await sendHookCmd(
-          "CLEANUP_ACTION",
-          {
-            videoId: job.video_id,
-            awemeType: job.aweme_type || 0,
-            doUncollect: Boolean(job.do_uncollect),
-            doUnlike: Boolean(job.do_unlike),
-          },
-          20000
-        );
-      }
+      const actRes = await sendMsg({
+        type: "TAB_CLICK_CLEANUP",
+        videoId: job.video_id,
+        url: job.url,
+        doUncollect: Boolean(job.do_uncollect),
+        doUnlike: Boolean(job.do_unlike),
+      });
 
       if (actRes.paused) {
         await sendMsg({

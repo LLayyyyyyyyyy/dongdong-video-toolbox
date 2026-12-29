@@ -445,3 +445,123 @@ sendBackgroundHeartbeat();
 setInterval(sendBackgroundHeartbeat, 15000);
 chrome.runtime.onStartup.addListener(sendBackgroundHeartbeat);
 chrome.runtime.onInstalled.addListener(sendBackgroundHeartbeat);
+
+// ---- Background Silent Cleanup Worker (works even when Douyin tab is hidden or closed) ----
+let bgCleanupBusy = false;
+let bgCleanupTimer = null;
+
+function isBgRiskOrCaptcha(status, json, rawText) {
+  if (status === 403 || status === 429) return `HTTP ${status} 风控/限流`;
+  if (json && typeof json === "object") {
+    const sc = Number(json.status_code);
+    if ([8, 2154, 10000, 3002060, 2096].includes(sc)) {
+      return `抖音风控或登录状态异常 (code=${sc} ${json.status_msg || ""})`.trim();
+    }
+    if (json.verify_data || json.vc_type) {
+      return "触发抖音安全验证";
+    }
+    return "";
+  }
+  const t = String(rawText || "").toLowerCase();
+  if (t.includes("captcha") || t.includes("verify_check") || t.includes("baxia") || t.includes("<html")) {
+    return "触发抖音验证码或网页校验";
+  }
+  return "";
+}
+
+async function bgDouyinPost(url, formObj) {
+  const body = new URLSearchParams(formObj).toString();
+  const resp = await fetch(url, {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
+      accept: "application/json, text/plain, */*",
+    },
+    body,
+  });
+  const rawText = await resp.text();
+  let json = null;
+  try { json = JSON.parse(rawText); } catch {}
+  return { ok: resp.ok, status: resp.status, json, rawText };
+}
+
+async function executeBgCleanupJob(job) {
+  const doUncollect = Boolean(job.do_uncollect);
+  const doUnlike = Boolean(job.do_unlike);
+  let didUncollect = false;
+  let didUnlike = false;
+  const errors = [];
+
+  if (doUncollect) {
+    const r = await bgDouyinPost("https://www.douyin.com/aweme/v1/web/aweme/collect/", {
+      aweme_id: String(job.video_id),
+      aweme_type: String(job.aweme_type || 0),
+      action: "0",
+    });
+    const risk = isBgRiskOrCaptcha(r.status, r.json, r.rawText);
+    if (risk) return { ok: false, paused: true, didUncollect, didUnlike, error: risk };
+    if (r.ok && r.json && Number(r.json.status_code) === 0) didUncollect = true;
+    else errors.push(`取消收藏失败(${r.status}${r.json ? " code=" + r.json.status_code : ""})`);
+  }
+
+  if (doUnlike) {
+    if (doUncollect) await new Promise((r) => setTimeout(r, 700 + Math.floor(Math.random() * 600)));
+    const r = await bgDouyinPost("https://www.douyin.com/aweme/v1/web/commit/item/digg/", {
+      aweme_id: String(job.video_id),
+      item_type: "0",
+      type: "0",
+    });
+    const risk = isBgRiskOrCaptcha(r.status, r.json, r.rawText);
+    if (risk) return { ok: false, paused: true, didUncollect, didUnlike, error: risk };
+    if (r.ok && r.json && Number(r.json.status_code) === 0) didUnlike = true;
+    else errors.push(`取消点赞失败(${r.status}${r.json ? " code=" + r.json.status_code : ""})`);
+  }
+
+  const ok = (!doUncollect || didUncollect) && (!doUnlike || didUnlike);
+  return { ok, paused: false, didUncollect, didUnlike, error: errors.join("；") };
+}
+
+async function runBackgroundCleanupTick() {
+  if (bgCleanupBusy) return;
+  bgCleanupBusy = true;
+  let nextDelay = 4500;
+  try {
+    const data = await apiJson("/api/bridge/poll?page_url=service_worker");
+    const cleanup = (data && data.cleanup) || {};
+    if (cleanup.paused || cleanup.mode === "tab_click") {
+      nextDelay = 5000;
+      return;
+    }
+    const items = cleanup.items || [];
+    if (!items.length) {
+      nextDelay = 5000;
+      return;
+    }
+    const job = items[0];
+    const minD = Math.max(3.5, Number(cleanup.delay_min || 4.0)) * 1000;
+    const maxD = Math.max(minD + 1000, Number(cleanup.delay_max || 6.0)) * 1000;
+    nextDelay = minD + Math.floor(Math.random() * (maxD - minD));
+
+    const res = await executeBgCleanupJob(job);
+    await apiJson("/api/cleanup/report", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: job.id,
+        status: res.paused ? "paused" : (res.ok ? "done" : "failed"),
+        did_uncollect: Boolean(res.didUncollect),
+        did_unlike: Boolean(res.didUnlike),
+        error: res.error || "",
+      }),
+    });
+  } catch {
+    nextDelay = 6000;
+  } finally {
+    bgCleanupBusy = false;
+    clearTimeout(bgCleanupTimer);
+    bgCleanupTimer = setTimeout(runBackgroundCleanupTick, nextDelay);
+  }
+}
+
+runBackgroundCleanupTick();
