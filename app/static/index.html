@@ -2590,7 +2590,12 @@
         const hasPending = pending > 0;
         const douyinOnline = st.douyin_tab_connected !== false;
         if (st.paused) {
-          $('cleanup-strip-title').textContent = `⏸ 自动清理已暂停（${st.reason || '手动/保护'}）`;
+          const rTxt = st.reason || '手动/保护';
+          if (rTxt.includes('code=8')) {
+            $('cleanup-strip-title').textContent = `⏸ 自动清理已暂停（${rTxt}，请在已打开的抖音页面确认已登录并刷新后点「继续」）：`;
+          } else {
+            $('cleanup-strip-title').textContent = `⏸ 自动清理已暂停（${rTxt}）`;
+          }
         } else if (isDone) {
           $('cleanup-strip-title').textContent = '✅ 清理任务全部完成！';
         } else if (hasPending && !douyinOnline) {

@@ -16,6 +16,7 @@
   let lastCommonParams = { ...DEFAULT_QUERY };
   let lastCsrfToken = "";
   const extraAuthHeaders = {};
+  const installedAt = Date.now();
 
   function parseJsonPreserveBigIds(rawText) {
     if (!rawText || typeof rawText !== "string") return null;
@@ -144,6 +145,9 @@
     if (json && typeof json === "object") {
       const sc = Number(json.status_code);
       if ([8, 2154, 10000, 3002060, 2096].includes(sc)) {
+        if (sc === 8) {
+          return `抖音登录态失效或令牌过期 (code=8 ${json.status_msg || "用户未登录"})`.trim();
+        }
         return `抖音风控或登录状态异常 (code=${sc} ${json.status_msg || ""})`.trim();
       }
       if (json.verify_data || json.vc_type) {
@@ -194,7 +198,8 @@
     });
   }
 
-  async function ensureCsrfToken(endpointUrl) {
+  async function ensureCsrfToken(endpointUrl, forceRefresh = false) {
+    if (forceRefresh) lastCsrfToken = "";
     if (lastCsrfToken) return lastCsrfToken;
     try {
       const fetchFn = window.fetch !== wrappedFetch ? window.fetch : origFetch;
@@ -409,14 +414,47 @@
     }
     if (!res.json.aweme_detail) {
       const sc = Number(res.json.status_code);
-      if ([2, 8, 10200, 2053].includes(sc) || res.json.status_msg) {
+      if ([2, 10200, 2053].includes(sc) || (sc !== 8 && res.json.status_msg)) {
         replyCmd(reqId, { ok: false, deleted: true, error: `原作品已删除或设为私密 (code=${sc} ${res.json.status_msg || ""})`.trim() });
       } else {
-        replyCmd(reqId, { ok: false, error: "作品详情为空" });
+        replyCmd(reqId, { ok: false, error: sc === 8 ? "抖音登录态暂未就绪 (code=8)" : "作品详情为空" });
       }
       return;
     }
     replyCmd(reqId, { ok: true, detail: res.json.aweme_detail });
+  }
+
+  async function waitForPageWarmup() {
+    const hasAuthHint = () =>
+      Boolean(lastCsrfToken || lastCommonParams.msToken || lastCommonParams.uifid || Object.keys(extraAuthHeaders).length);
+    const maxWaitEnd = installedAt + 3500;
+    while (!hasAuthHint() && Date.now() < maxWaitEnd) {
+      await new Promise((r) => setTimeout(r, 350));
+    }
+  }
+
+  async function postCleanupWithRetry(url, body, tplHeaders) {
+    const makeOpts = (overrideHdrs = {}) => ({
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
+        accept: "application/json, text/plain, */*",
+        ...tplHeaders,
+        ...overrideHdrs,
+      },
+      body,
+    });
+
+    let res = await signedRequestJson(url, makeOpts());
+    const sc = res && res.json ? Number(res.json.status_code) : NaN;
+    if (res && (res.status === 403 || sc === 8)) {
+      await new Promise((r) => setTimeout(r, 700));
+      const freshTok = await ensureCsrfToken(url, true);
+      await new Promise((r) => setTimeout(r, 350));
+      const retryHdrs = freshTok ? { "x-secsdk-csrf-token": freshTok } : {};
+      res = await signedRequestJson(url, makeOpts(retryHdrs));
+    }
+    return res;
   }
 
   async function handleCleanupAction(reqId, payload) {
@@ -425,6 +463,8 @@
       replyCmd(reqId, { ok: false, error: "缺少作品 ID" });
       return;
     }
+
+    await waitForPageWarmup();
 
     let didUncollect = false;
     let didUnlike = false;
@@ -438,15 +478,7 @@
         aweme_type: String(awemeType || 0),
         action: "0",
       }).toString();
-      const res = await signedRequestJson(url, {
-        method: "POST",
-        headers: {
-          "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
-          accept: "application/json, text/plain, */*",
-          ...tplHeaders,
-        },
-        body,
-      });
+      const res = await postCleanupWithRetry(url, body, tplHeaders);
       const risk = isRiskOrCaptcha(res.status, res.json, res.rawText);
       if (risk) {
         replyCmd(reqId, { ok: false, paused: true, didUncollect, didUnlike, error: risk });
@@ -470,15 +502,7 @@
         item_type: "0",
         type: "0",
       }).toString();
-      const res = await signedRequestJson(url, {
-        method: "POST",
-        headers: {
-          "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
-          accept: "application/json, text/plain, */*",
-          ...tplHeaders,
-        },
-        body,
-      });
+      const res = await postCleanupWithRetry(url, body, tplHeaders);
       const risk = isRiskOrCaptcha(res.status, res.json, res.rawText);
       if (risk) {
         replyCmd(reqId, { ok: false, paused: true, didUncollect, didUnlike, error: risk });
