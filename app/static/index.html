@@ -1123,6 +1123,11 @@
             <option value="video">🎬 视频</option>
             <option value="note">🖼️ 图文</option>
           </select>
+          <div class="btn-group" id="kind-quick-pills" style="gap:4px;">
+            <button type="button" class="btn btn-soft btn-xs" data-kind="" onclick="setKindFilter('')">全部</button>
+            <button type="button" class="btn btn-soft btn-xs" data-kind="video" onclick="setKindFilter('video')">🎬 视频</button>
+            <button type="button" class="btn btn-soft btn-xs" data-kind="note" onclick="setKindFilter('note')">🖼️ 图文</button>
+          </div>
           <select id="f-max-dur" onchange="reloadTriageFromPage1()">
             <option value="0">时长不限</option>
             <option value="30">≤ 30秒快看</option>
@@ -2421,8 +2426,16 @@
             clean_uncollect: true,
           }),
         });
-        toast(`🗑 已直接加入 ${res.cleanup_queued || 0} 条「没用」视频去清理（不下载），正在启动后台清理...`, 'ok');
-        api('/api/douyin/cleanup-worker-start', { method: 'POST' }).catch(() => {});
+        try {
+          const wRes = await api('/api/douyin/cleanup-worker-start', { method: 'POST' });
+          if (wRes && wRes.ok) {
+            toast(`🗑 已加入 ${res.cleanup_queued || 0} 条「没用」视频，后台清理已启动`, 'ok');
+          } else {
+            toast(`已加入 ${res.cleanup_queued || 0} 条待清理；${(wRes && wRes.error) || '请先点「登录抖音」或保持一个抖音网页打开'}`, 'err');
+          }
+        } catch (we) {
+          toast(`已加入 ${res.cleanup_queued || 0} 条待清理；后台启动提示：${we.message}`, 'err');
+        }
         loadCleanupStatus();
         loadTriageItems();
       } catch (e) { toast(e.message, 'err'); }
