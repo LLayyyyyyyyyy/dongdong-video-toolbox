@@ -2476,7 +2476,7 @@ def health() -> Dict[str, Any]:
     return {
         "ok": True,
         "app_name": "东东视频下载工具箱",
-        "version": "2.7.2",
+        "version": "2.7.3",
         "ffmpeg": bool(get_ffmpeg_path()),
         "deno": bool(get_deno_path()),
         "auto_proxy": get_auto_proxy(),
@@ -2752,45 +2752,78 @@ def _insert_synced_triage_items(items: List[Dict[str, Any]], source_type: str, s
 def _sync_single_source(mode: str, collects_id: str, folder_name: str, max_items: int, cache_covers: bool) -> bool:
     import random
     douyin_sync_state["current_folder"] = folder_name
-    cursor = "0"
+    is_collects = (mode == "collects")
+    target_kind = "collects" if is_collects else "favorite"
+    target_url = (
+        "https://www.douyin.com/user/self?showTab=favorite_collection"
+        if is_collects
+        else "https://www.douyin.com/user/self?showTab=like"
+    )
+    douyin_cdp._log_diag(f"sync_page_scroll start mode={mode} folder={folder_name} url={target_url}")
+    douyin_cdp.reset_capture_buffer()
+    nav_ok = douyin_cdp.navigate_to_url(target_url)
+    if not nav_ok:
+        douyin_sync_state["error"] = "无法打开抖音列表页面，请先点击左上角「📱 登录抖音」确认窗口正常"
+        return False
+
+    seen_ids: set = set()
     local_fetched = 0
-    max_pages = max(1, (max_items // 20) + 5)
-    for page_idx in range(max_pages):
+    idle_rounds = 0
+    last_meta: Dict[str, Any] = {}
+    # Give Douyin SPA up to ~4s to bootstrap and fire the initial signed list request
+    time.sleep(2.5)
+    for round_idx in range(400):
         if douyin_sync_state.get("stop_flag"):
             return False
-        page = douyin_cdp.fetch_list_page(mode, collects_id, cursor)
-        if not page.get("ok"):
-            # Salvage any items Douyin's own page already loaded before reporting error
-            captured = douyin_cdp.drain_captured_items() if page_idx == 0 else []
-            if captured:
-                added, updated = _upsert_synced_triage_items(captured, mode, folder_name, collects_id)
-                douyin_sync_state["fetched"] = int(douyin_sync_state["fetched"]) + len(captured)
-                douyin_sync_state["added"] = int(douyin_sync_state["added"]) + added
-                douyin_sync_state["updated"] = int(douyin_sync_state["updated"]) + updated
-                if cache_covers:
-                    saved = cache_covers_batch(DATA_DIR, captured, max_workers=6)
-                    douyin_sync_state["covers_cached"] = int(douyin_sync_state["covers_cached"]) + saved
-            err = str(page.get("error") or "同步失败")
-            douyin_sync_state["error"] = err
-            if page.get("paused"):
-                threading.Thread(target=lambda r=err: douyin_cdp.show_for_verification(r), daemon=True).start()
-            return False
-        items = page.get("items") or []
-        if items:
-            added, updated = _upsert_synced_triage_items(items, mode, folder_name, collects_id)
-            local_fetched += len(items)
-            douyin_sync_state["fetched"] = int(douyin_sync_state["fetched"]) + len(items)
+        pack = douyin_cdp.drain_captured_with_meta(target_kind)
+        last_meta = pack
+        raw_items = pack.get("items") or []
+        fresh = [it for it in raw_items if it.get("video_id") and it["video_id"] not in seen_ids]
+        for it in fresh:
+            seen_ids.add(it["video_id"])
+        if fresh:
+            idle_rounds = 0
+            added, updated = _upsert_synced_triage_items(fresh, mode, folder_name, collects_id)
+            local_fetched += len(fresh)
+            douyin_sync_state["fetched"] = int(douyin_sync_state["fetched"]) + len(fresh)
             douyin_sync_state["added"] = int(douyin_sync_state["added"]) + added
             douyin_sync_state["updated"] = int(douyin_sync_state["updated"]) + updated
             if cache_covers:
-                saved = cache_covers_batch(DATA_DIR, items, max_workers=6)
+                saved = cache_covers_batch(DATA_DIR, fresh, max_workers=6)
                 douyin_sync_state["covers_cached"] = int(douyin_sync_state["covers_cached"]) + saved
-        next_c = str(page.get("next_cursor") or "")
-        douyin_sync_state["cursor"] = next_c
-        if not page.get("has_more") or not next_c or next_c == cursor or local_fetched >= max_items:
+            if local_fetched >= max_items:
+                break
+        else:
+            idle_rounds += 1
+
+        has_more = bool(pack.get("has_more", True))
+        if local_fetched > 0 and not has_more and idle_rounds >= 2:
+            douyin_cdp._log_diag(f"sync_page_scroll done folder={folder_name} fetched={local_fetched} has_more=False")
             break
-        cursor = next_c
-        time.sleep(random.uniform(0.6, 1.0))
+        if local_fetched > 0 and idle_rounds >= 6:
+            douyin_cdp._log_diag(f"sync_page_scroll idle stop folder={folder_name} fetched={local_fetched} rounds={idle_rounds}")
+            break
+        if local_fetched == 0 and idle_rounds >= 9:
+            st_http = int(last_meta.get("last_status") or 0)
+            b_len = int(last_meta.get("last_bytes") or 0)
+            st_code = int(last_meta.get("last_code") or 0)
+            p_url = str(last_meta.get("page_url") or "")
+            douyin_cdp._log_diag(
+                f"sync_page_scroll empty folder={folder_name} http={st_http} bytes={b_len} code={st_code} page={p_url}"
+            )
+            if st_http in (403, 429) or st_code in (8, 2154, 10000, 3002060, 2096):
+                err = f"抖音需要登录或安全验证 (HTTP {st_http} / code={st_code})"
+                douyin_sync_state["error"] = err
+                threading.Thread(target=lambda r=err: douyin_cdp.show_for_verification(r), daemon=True).start()
+            elif st_http > 0:
+                douyin_sync_state["error"] = f"未读到「{folder_name}」列表（HTTP {st_http} / {b_len}B / code={st_code}），请在抖音窗口确认是否已登录或需滑块验证"
+            else:
+                douyin_sync_state["error"] = f"未拦截到「{folder_name}」列表请求（当前页：{p_url[:60]}），请确认抖音窗口已登录"
+            return False
+
+        # Trigger Douyin's own legitimate signed pagination by scrolling the real page
+        douyin_cdp.scroll_page_step()
+        time.sleep(random.uniform(1.0, 1.45))
     return True
 
 
@@ -2819,17 +2852,7 @@ def _run_douyin_sync_thread(req: DouyinSyncStartRequest) -> None:
         if req.mode == "backfill_all":
             ok_likes = _sync_single_source("likes", "", "我的喜欢", req.max_items, req.cache_covers)
             if ok_likes and not douyin_sync_state.get("stop_flag"):
-                try:
-                    folders = douyin_cdp.list_collects_folders()
-                except Exception:
-                    folders = []
-                for f in folders:
-                    if douyin_sync_state.get("stop_flag"):
-                        break
-                    fid = str(f.get("collects_id") or "")
-                    fname = str(f.get("name") or f"收藏夹_{fid}")
-                    if fid:
-                        _sync_single_source("collects", fid, fname, req.max_items, req.cache_covers)
+                _sync_single_source("collects", "all", "全部收藏", req.max_items, req.cache_covers)
         else:
             src_list = "我的喜欢" if req.mode == "likes" else (req.folder_name or (f"收藏夹_{req.collects_id}" if req.collects_id else "全部收藏"))
             _sync_single_source(req.mode, req.collects_id, src_list, req.max_items, req.cache_covers)

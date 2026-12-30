@@ -210,6 +210,16 @@ _DOUYIN_HARVEST_JS = r"""
   window.__ddCsrf = window.__ddCsrf || "";
   window.__ddExtraHeaders = window.__ddExtraHeaders || {};
   window.__ddCaptured = window.__ddCaptured || [];
+  window.__ddCaptureMeta = window.__ddCaptureMeta || {
+    hasMore: true,
+    lastTs: 0,
+    lastCount: 0,
+    lastStatus: 0,
+    lastBytes: 0,
+    lastCode: 0,
+    lastKind: "",
+    lastUrl: "",
+  };
 
   const parseBig = (raw) => {
     if (!raw || typeof raw !== "string") return null;
@@ -262,17 +272,29 @@ _DOUYIN_HARVEST_JS = r"""
       }
     } catch {}
   };
-  const captureJson = (kind, j) => {
+  const captureJson = (kind, j, status = 200, bytes = 0, rawUrl = "") => {
+    if (kind === "favorite" || kind === "collects") {
+      window.__ddCaptureMeta.lastTs = Date.now();
+      window.__ddCaptureMeta.lastStatus = Number(status || 0);
+      window.__ddCaptureMeta.lastBytes = Number(bytes || 0);
+      window.__ddCaptureMeta.lastKind = kind;
+      window.__ddCaptureMeta.lastUrl = String(rawUrl || "").slice(0, 180);
+    }
     if (!j || typeof j !== "object") return;
     if (kind === "profile_self" && j.user && j.user.sec_uid) {
       window.__ddSecUserId = String(j.user.sec_uid);
       window.__ddCommonParams.sec_user_id = String(j.user.sec_uid);
     }
     if (kind === "favorite" || kind === "collects") {
+      window.__ddCaptureMeta.lastCode = Number(j.status_code ?? 0);
+      if (typeof j.has_more !== "undefined") {
+        window.__ddCaptureMeta.hasMore = (j.has_more === 1 || j.has_more === true);
+      }
       const list = j.aweme_list || j.collects_video_list || j.aweme_infos || j.list || [];
       if (Array.isArray(list) && list.length) {
-        window.__ddCaptured.push({ kind, list, ts: Date.now() });
-        if (window.__ddCaptured.length > 40) window.__ddCaptured.shift();
+        window.__ddCaptureMeta.lastCount = list.length;
+        window.__ddCaptured.push({ kind, list, ts: Date.now(), has_more: window.__ddCaptureMeta.hasMore });
+        if (window.__ddCaptured.length > 80) window.__ddCaptured.shift();
       }
     }
   };
@@ -288,9 +310,11 @@ _DOUYIN_HARVEST_JS = r"""
       try {
         const tok = resp && resp.headers && resp.headers.get && resp.headers.get("x-secsdk-csrf-token");
         if (tok) window.__ddCsrf = tok;
-        if (kind && !kind.startsWith("action_") && resp && resp.ok) {
+        if (kind && !kind.startsWith("action_") && resp) {
           resp.clone().text().then((t) => {
-            try { captureJson(kind, parseBig(t)); } catch {}
+            let parsed = null;
+            try { parsed = parseBig(t); } catch {}
+            captureJson(kind, parsed, resp.status, t ? t.length : 0, reqUrl);
           }).catch(() => {});
         }
       } catch {}
@@ -316,8 +340,11 @@ _DOUYIN_HARVEST_JS = r"""
       try {
         const tok = this.getResponseHeader && this.getResponseHeader("x-secsdk-csrf-token");
         if (tok) window.__ddCsrf = tok;
-        if (kind && !kind.startsWith("action_") && this.status >= 200 && this.status < 300 && this.responseText) {
-          captureJson(kind, parseBig(this.responseText));
+        if (kind && !kind.startsWith("action_")) {
+          const t = this.responseText || "";
+          let parsed = null;
+          try { parsed = parseBig(t); } catch {}
+          captureJson(kind, parsed, this.status, t.length, this.__ddUrl || "");
         }
       } catch {}
     });
@@ -729,24 +756,123 @@ class DouyinCDPManager:
 
     def drain_captured_items(self) -> List[Dict[str, Any]]:
         """Drain passively captured aweme_list entries collected from Douyin's own page requests."""
+        return self.drain_captured_with_meta().get("items") or []
+
+    def navigate_to_url(self, url: str, timeout: float = 12.0) -> bool:
+        """Install harvester on document-start and navigate on the SAME CDP session so it wraps fetch/XHR before page JS runs."""
+        if ws_connect is None:
+            return False
+        with self._lock:
+            port = self._port
+            if not self._is_proc_alive() or not port:
+                return False
+        ws_url = self._get_douyin_ws_url(port, allow_any=True)
+        if not ws_url:
+            return False
+        try:
+            with self._cdp_lock:
+                with ws_connect(ws_url, open_timeout=4.0, close_timeout=2.0, max_size=16 * 1024 * 1024) as ws:
+                    def _send_and_wait(method: str, params: Optional[Dict[str, Any]] = None, wait_s: float = 3.0) -> None:
+                        self._msg_id += 1
+                        rid = self._msg_id
+                        ws.send(json.dumps({"id": rid, "method": method, "params": params or {}}))
+                        dl = time.time() + wait_s
+                        while time.time() < dl:
+                            raw = ws.recv(timeout=max(0.3, dl - time.time()))
+                            if json.loads(raw).get("id") == rid:
+                                return
+                    _send_and_wait("Page.enable", {}, 2.5)
+                    _send_and_wait("Page.addScriptToEvaluateOnNewDocument", {"source": _DOUYIN_HARVEST_JS}, 2.5)
+                    _send_and_wait("Page.navigate", {"url": url}, max(3.0, min(timeout, 8.0)))
+                    # Wait on this SAME session until Page.loadEventFired so document-start script stays active
+                    dl = time.time() + min(timeout, 5.0)
+                    while time.time() < dl:
+                        try:
+                            raw = ws.recv(timeout=max(0.25, dl - time.time()))
+                            if json.loads(raw).get("method") == "Page.loadEventFired":
+                                break
+                        except Exception:
+                            break
+                    self._log_diag(f"navigate_to_url ok: {url}")
+                    return True
+        except Exception as e:
+            self._log_diag(f"navigate_to_url failed: {url} err={e}")
+        return False
+
+    def reset_capture_buffer(self) -> None:
+        try:
+            self.eval_js(
+                "window.__ddCaptured = []; window.__ddCaptureMeta = { hasMore: true, lastTs: 0, lastCount: 0, lastStatus: 0, lastBytes: 0, lastCode: 0, lastKind: '', lastUrl: '' }; true;",
+                timeout=6.0,
+            )
+        except Exception:
+            pass
+
+    def drain_captured_with_meta(self, target_kind: str = "") -> Dict[str, Any]:
+        """Drain passively captured list responses along with has_more and HTTP/byte diagnostics."""
+        empty = {"items": [], "has_more": True, "last_ts": 0, "last_status": 0, "last_bytes": 0, "last_code": 0, "last_kind": "", "last_url": "", "page_url": ""}
         try:
             raw = self.eval_js(
-                "(() => { const arr = (window.__ddCaptured || []).slice(); window.__ddCaptured = []; return arr; })()",
+                """(() => {
+                  const arr = (window.__ddCaptured || []).slice();
+                  window.__ddCaptured = [];
+                  const meta = Object.assign({}, window.__ddCaptureMeta || {});
+                  return { arr, meta, page_url: String(location.href || '') };
+                })()""",
                 timeout=8.0,
             )
-            if not isinstance(raw, list):
-                return []
+            if not isinstance(raw, dict):
+                return empty
+            meta = raw.get("meta") or {}
             out: List[Dict[str, Any]] = []
             seen = set()
-            for entry in raw:
+            for entry in (raw.get("arr") or []):
+                ekind = str(entry.get("kind") or "")
+                if target_kind and ekind and ekind != target_kind:
+                    continue
                 for aw in (entry.get("list") or []):
                     norm = _normalize_aweme_item(aw)
                     if norm and norm["video_id"] not in seen:
                         seen.add(norm["video_id"])
                         out.append(norm)
-            return out
+            return {
+                "items": out,
+                "has_more": bool(meta.get("hasMore", True)),
+                "last_ts": int(meta.get("lastTs") or 0),
+                "last_status": int(meta.get("lastStatus") or 0),
+                "last_bytes": int(meta.get("lastBytes") or 0),
+                "last_code": int(meta.get("lastCode") or 0),
+                "last_kind": str(meta.get("lastKind") or ""),
+                "last_url": str(meta.get("lastUrl") or ""),
+                "page_url": str(raw.get("page_url") or ""),
+            }
+        except Exception as e:
+            self._log_diag(f"drain_captured_with_meta err={e}")
+            return empty
+
+    def scroll_page_step(self) -> None:
+        """Scroll window and any scrollable Douyin container to trigger legitimate signed pagination."""
+        try:
+            self.eval_js(
+                """(() => {
+                  const sh = Math.max(document.body.scrollHeight || 0, document.documentElement.scrollHeight || 0);
+                  window.scrollTo(0, sh);
+                  const divs = document.querySelectorAll('div, main, section');
+                  for (let i = 0; i < divs.length; i++) {
+                    const el = divs[i];
+                    if (el.scrollHeight > el.clientHeight + 250) {
+                      const st = getComputedStyle(el);
+                      if (st.overflowY === 'auto' || st.overflowY === 'scroll') {
+                        el.scrollTop = el.scrollHeight;
+                      }
+                    }
+                  }
+                  return true;
+                })()""",
+                timeout=6.0,
+            )
         except Exception:
-            return []
+            pass
 
     def _ensure_watcher_locked(self) -> None:
         if self._watcher_started:
@@ -1098,7 +1224,7 @@ class DouyinCDPManager:
           if (r.status === 403 || r.status === 429) {{
             return {{ ok: false, paused: true, error: "HTTP " + r.status + " 风控/限流" }};
           }}
-          if (!j || typeof j !== "object") return {{ ok: false, error: "列表接口返回为空" }};
+          if (!j || typeof j !== "object") return {{ ok: false, error: "列表接口返回为空 (HTTP " + r.status + " / " + (txt ? txt.length : 0) + "B)" }};
           const sc = Number(j.status_code);
           if ([8, 2154, 10000, 3002060, 2096].includes(sc)) {{
             return {{ ok: false, paused: true, error: "抖音登录态异常 (code=" + sc + " " + (j.status_msg || "") + ")" }};

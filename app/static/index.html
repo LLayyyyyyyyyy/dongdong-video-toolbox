@@ -1026,7 +1026,7 @@
     <div class="splash-card">
       <img class="splash-avatar" src="/static/assets/app_icon.png" alt="东东看板娘" />
       <div class="splash-title">东东视频下载工具箱</div>
-      <div class="splash-ver">v2.7.2 极速离线版</div>
+      <div class="splash-ver">v2.7.3 极速离线版</div>
       <div class="splash-bar"><div class="splash-bar-fill"></div></div>
       <div class="splash-tip">正在唤醒可爱小助手…（点击任意处跳过）</div>
     </div>
@@ -1041,7 +1041,7 @@
       <div class="brand">
         <img class="brand-icon" src="/static/assets/app_icon.png" alt="东东图标" />
         <div>
-          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.7.2 极速离线版</span></h1>
+          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.7.3 极速离线版</span></h1>
         </div>
       </div>
 
@@ -1567,10 +1567,10 @@
         <button class="btn btn-soft btn-xs" onclick="closeModal('douyin-sync-modal')">关闭</button>
       </div>
       <div class="modal-body" style="display:grid;gap:12px;">
-        <p style="margin:0;font-size:13px;color:var(--muted);">通过批量列表接口（每页 20 条）补全所有黑底/@未知作者卡片的封面、图文 3 图、作者与点赞数，并<b>永久缓存到本地硬盘</b>实现秒开不限流（<b>100% 保留</b>你已标的有用/没用/分类/已清理状态）。</p>
+        <p style="margin:0;font-size:13px;color:var(--muted);">后台无感打开抖音「我的喜欢 / 全部收藏」真页面并自动滚动采集（<b>自带合法签名，不触发空返回</b>），补全封面、图文 3 图、作者与点赞数并<b>永久缓存到本地硬盘</b>（<b>100% 保留</b>你已标的有用/没用/分类/已清理状态）。</p>
         <label style="display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer;font-weight:700;color:#be185d;">
           <input type="radio" name="dy-sync-mode" value="backfill_all" checked onchange="toggleSyncFolderSelect()" />
-          <span>⚡ 一键全量补全（我的喜欢 + 全部收藏夹 + 封面落盘）</span>
+          <span>⚡ 一键全量补全（我的喜欢 + 全部收藏 + 封面落盘）</span>
         </label>
         <label style="display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer;">
           <input type="radio" name="dy-sync-mode" value="likes" onchange="toggleSyncFolderSelect()" />
@@ -1586,6 +1586,9 @@
         </div>
         <div id="dy-sync-progress-box" class="hidden" style="padding:10px 12px;border-radius:10px;background:rgba(255,95,158,0.08);font-size:13px;color:#334155;">
           <div id="dy-sync-progress-text">准备中...</div>
+          <div style="margin-top:8px;height:6px;border-radius:999px;background:rgba(15,23,42,0.08);overflow:hidden;">
+            <div id="dy-sync-progress-bar" style="height:100%;width:0%;border-radius:999px;background:linear-gradient(90deg,#ec4899,#8b5cf6);transition:width 0.3s ease;"></div>
+          </div>
           <div id="dy-sync-login-cta" class="hidden" style="margin-top:8px;">
             <button type="button" class="btn btn-pink btn-xs" onclick="openDouyinLogin()">📱 立即打开抖音扫码登录</button>
           </div>
@@ -1851,6 +1854,7 @@
         const box = $('dy-sync-progress-box');
         const txt = $('dy-sync-progress-text');
         const loginCta = $('dy-sync-login-cta');
+        const bar = $('dy-sync-progress-bar');
         const totalCached = st.cover_cache_count || 0;
         if (st.running) {
           box.classList.remove('hidden');
@@ -1859,13 +1863,18 @@
           if ($('btn-dy-cache-only')) $('btn-dy-cache-only').disabled = true;
           $('btn-dy-sync-stop').classList.remove('hidden');
           const curLabel = st.current_folder || st.folder_name || '抖音';
+          if (bar) {
+            const pct = st.fetched ? Math.min(95, 12 + Math.round(((st.fetched || 0) % 200) * 0.4)) : 18;
+            bar.style.width = `${pct}%`;
+            bar.style.background = 'linear-gradient(90deg,#ec4899,#8b5cf6)';
+          }
           if (st.mode === 'cache_only') {
             txt.textContent = `💾 正在落盘已有封面：已处理 ${st.fetched || 0} 条 · 新增本地文件 ${st.covers_cached || 0} 张（本地共 ${totalCached} 张）`;
           } else {
-            txt.textContent = `⚡ 正在处理「${curLabel}」：扫描 ${st.fetched || 0} 条 · 新增 ${st.added || 0} · 更新 ${st.updated || 0} · 落盘 ${st.covers_cached || 0} 张（本地共 ${totalCached} 张）`;
+            txt.textContent = `⚡ 正在真页面滚动采集「${curLabel}」：扫描 ${st.fetched || 0} 条 · 新增 ${st.added || 0} · 更新 ${st.updated || 0} · 落盘 ${st.covers_cached || 0} 张（本地共 ${totalCached} 张）`;
           }
           dySyncPollCount++;
-          if (dySyncPollCount % 4 === 0 && currentTab === 'triage') {
+          if (dySyncPollCount % 3 === 0 && currentTab === 'triage') {
             loadTriageItems();
           }
           dySyncTimer = setTimeout(pollDouyinSync, 1500);
@@ -1875,12 +1884,14 @@
           $('btn-dy-sync-stop').classList.add('hidden');
           if (st.error) {
             box.classList.remove('hidden');
+            if (bar) { bar.style.width = '100%'; bar.style.background = '#ef4444'; }
             txt.textContent = `⚠️ ${st.error}（已处理 ${st.fetched || 0} 条 · 已落盘 ${st.covers_cached || 0} 张）`;
-            if (loginCta && /登录|风控|无响应|限流/.test(String(st.error || ''))) {
+            if (loginCta && /登录|风控|无响应|限流|验证/.test(String(st.error || ''))) {
               loginCta.classList.remove('hidden');
             }
           } else if (st.done) {
             box.classList.remove('hidden');
+            if (bar) { bar.style.width = '100%'; bar.style.background = '#10b981'; }
             if (loginCta) loginCta.classList.add('hidden');
             txt.textContent = `✅ 完成！扫描 ${st.fetched || 0} 条 · 新增 ${st.added || 0} · 更新 ${st.updated || 0} · 新落盘 ${st.covers_cached || 0} 张（本地共 ${totalCached} 张，秒开就绪！）`;
             loadTriageItems();
