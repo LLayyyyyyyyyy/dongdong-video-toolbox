@@ -2471,7 +2471,7 @@ def health() -> Dict[str, Any]:
     return {
         "ok": True,
         "app_name": "东东视频下载工具箱",
-        "version": "2.6.0",
+        "version": "2.6.1",
         "ffmpeg": bool(get_ffmpeg_path()),
         "deno": bool(get_deno_path()),
         "auto_proxy": get_auto_proxy(),

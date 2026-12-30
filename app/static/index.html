@@ -998,7 +998,7 @@
     <div class="splash-card">
       <img class="splash-avatar" src="/static/assets/app_icon.png" alt="东东看板娘" />
       <div class="splash-title">东东视频下载工具箱</div>
-      <div class="splash-ver">v2.6 本地直连版</div>
+      <div class="splash-ver">v2.6.1 秒开版</div>
       <div class="splash-bar"><div class="splash-bar-fill"></div></div>
       <div class="splash-tip">正在唤醒可爱小助手…（点击任意处跳过）</div>
     </div>
@@ -1013,7 +1013,7 @@
       <div class="brand">
         <img class="brand-icon" src="/static/assets/app_icon.png" alt="东东图标" />
         <div>
-          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.6 本地直连版</span></h1>
+          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.6.1 秒开版</span></h1>
         </div>
       </div>
 
@@ -2054,7 +2054,7 @@
         grid.innerHTML = `<div class="glass-card" style="grid-column:1/-1;text-align:center;padding:38px 20px;">
           <div style="font-size:32px;margin-bottom:8px;">🌸</div>
           <div style="font-weight:800;font-size:15px;margin-bottom:6px;">整理台里还没有符合条件的视频</div>
-          <div style="font-size:13px;color:var(--muted);">打开抖音网页的「喜欢」或「收藏夹」，点页面右侧东东浮窗上的 <b>「一键全量收集到整理台」</b> 就会实时出现在这里啦！</div>
+          <div style="font-size:13px;color:var(--muted);">点顶部 <b>「📱 登录抖音」</b> 扫码一次，再点 <b>「📥 同步喜欢/收藏」</b> 就会瞬间出现在这里啦！</div>
         </div>`;
         return;
       }
@@ -2100,6 +2100,7 @@
                 : `<div class="cover-fallback">🎬 点此直接播放预览<br/>${esc(it.author || '')}</div>`}
               <span class="status-ribbon ${esc(it.decision)}">${esc(decLabel)}</span>
               <span class="dur-badge">${esc(durStr)}</span>
+              <button type="button" class="mini-badge" style="position:absolute;left:8px;bottom:8px;z-index:3;border:0;cursor:pointer;background:rgba(15,23,42,0.72);color:#fff;padding:3px 7px;" onclick="event.stopPropagation(); loadSingleCardThumbs(${it.id}, this.closest('.v-card'), this)" title="按需读取开头/中间/结尾3帧预览">🎞 3帧</button>
               <div class="play-hover"><div class="play-circle">▶</div></div>
             </div>
             <div class="v-body">
@@ -2121,6 +2122,7 @@
         if (val) sel.value = val;
       });
       attachThumbObserver(grid);
+      prefetchNextPageCovers();
     }
 
     const thumbCache = new Map();
@@ -2128,6 +2130,64 @@
     let thumbActive = 0;
     let thumbEpoch = 0;
     let thumbObserver = null;
+    let lastPrefetchKey = '';
+
+    async function loadSingleCardThumbs(itemId, card, btn) {
+      if (!itemId || !card) return;
+      if (thumbCache.has(itemId)) {
+        const cached = thumbCache.get(itemId);
+        applyThumbFrames(card, cached.frames, cached.author);
+        if (btn) btn.remove();
+        return;
+      }
+      if (btn) { btn.disabled = true; btn.textContent = '读取中...'; }
+      try {
+        const data = await api(`/api/triage/items/${itemId}/thumbs`);
+        if (data && data.frames && data.frames.length) {
+          thumbCache.set(itemId, { frames: data.frames, author: data.author || '' });
+          applyThumbFrames(card, data.frames, data.author || '');
+          if (btn) btn.remove();
+        } else {
+          if (btn) { btn.disabled = false; btn.textContent = data && data.rate_limited ? '限流稍后' : '重试3帧'; }
+          if (data && data.error) toast(data.error, 'err');
+        }
+      } catch (e) {
+        if (btn) { btn.disabled = false; btn.textContent = '重试3帧'; }
+        toast(e.message, 'err');
+      }
+    }
+
+    function prefetchNextPageCovers() {
+      const maxPage = Math.max(1, Math.ceil((triageState.total || 0) / (triageState.page_size || 48)));
+      const nextPage = triageState.page + 1;
+      if (nextPage > maxPage) return;
+      const pKey = [triageState.filterDecision, triageState.filterCategory, $('f-source')?.value || '', $('f-kind')?.value || '', $('f-search')?.value || '', nextPage].join('|');
+      if (pKey === lastPrefetchKey) return;
+      lastPrefetchKey = pKey;
+      setTimeout(async () => {
+        try {
+          const qs = new URLSearchParams({
+            page: String(nextPage),
+            page_size: String(triageState.page_size || 48),
+            decision: triageState.filterDecision || 'all',
+            category: triageState.filterCategory || '',
+            source_name: $('f-source')?.value || '',
+            kind: $('f-kind')?.value || '',
+            search: ($('f-search')?.value || '').trim(),
+            sort: $('f-sort')?.value || 'newest',
+          });
+          const data = await api(`/api/triage/items?${qs.toString()}`);
+          const items = (data && data.items) || [];
+          items.forEach((it) => {
+            if (it && it.cover_url) {
+              const img = new Image();
+              img.decoding = 'async';
+              img.src = `/api/triage/cover?url=${encodeURIComponent(it.cover_url)}`;
+            }
+          });
+        } catch (_) {}
+      }, 350);
+    }
 
     function attachThumbObserver(grid) {
       thumbEpoch++;
@@ -2135,7 +2195,8 @@
       if (thumbObserver) {
         thumbObserver.disconnect();
       }
-      const cards = Array.from(grid.querySelectorAll('.v-card[data-id]'));
+      // Instant cover-first mode: ONLY enqueue cards that have NO cover_url at all!
+      const cards = Array.from(grid.querySelectorAll('.v-card[data-id][data-cached="0"]'));
       if (!cards.length) return;
       if (typeof IntersectionObserver === 'undefined') {
         cards.forEach((c) => enqueueThumbLoad(Number(c.dataset.id), c));
