@@ -217,14 +217,46 @@ class DouyinCDPManager:
         with self._lock:
             return bool(self._is_proc_alive() and self._logged_in and not self._verify_needed)
 
+    def _log_diag(self, msg: str) -> None:
+        try:
+            log_file = self.profile_dir.parent / "cdp_debug.log"
+            log_file.parent.mkdir(parents=True, exist_ok=True)
+            ts = time.strftime("%Y-%m-%d %H:%M:%S")
+            with open(log_file, "a", encoding="utf-8") as fp:
+                fp.write(f"[{ts}] {msg}\n")
+        except Exception:
+            pass
+
+    def _read_devtools_port(self) -> int:
+        p = self.profile_dir / "DevToolsActivePort"
+        if not p.is_file():
+            return 0
+        try:
+            first = p.read_text("utf-8", errors="ignore").splitlines()[0].strip()
+            val = int(first)
+            return val if 1 <= val <= 65535 else 0
+        except Exception:
+            return 0
+
     def _stop_proc_locked(self) -> None:
         proc = self._proc
         self._proc = None
         self._port = 0
         self._mode = "offline"
         if proc is not None and proc.poll() is None:
+            pid = proc.pid
             try:
-                proc.terminate()
+                if os.name == "nt" and pid:
+                    subprocess.run(
+                        ["taskkill", "/PID", str(pid), "/T", "/F"],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=4,
+                        check=False,
+                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                    )
+                else:
+                    proc.terminate()
                 proc.wait(timeout=3.0)
             except Exception:
                 try:
@@ -240,12 +272,24 @@ class DouyinCDPManager:
         browser = self.browser_finder()
         if not browser:
             self._last_error = "未检测到 Chrome 或 Edge 浏览器"
+            self._log_diag(self._last_error)
             return False
         if ws_connect is None:
             self._last_error = "缺少 websockets 组件"
+            self._log_diag(self._last_error)
             return False
 
         self.profile_dir.mkdir(parents=True, exist_ok=True)
+        # First check if a previous CDP browser using this exact profile is already listening
+        existing_port = self._read_devtools_port()
+        if existing_port and self._get_douyin_ws_url(existing_port, allow_any=True) and headless:
+            self._port = existing_port
+            self._mode = "headless"
+            self._last_error = ""
+            self._ensure_watcher_locked()
+            self._log_diag(f"Attached to existing CDP port {existing_port}")
+            return True
+
         self._stop_proc_locked()
         port = _pick_free_port(9223)
 
@@ -253,10 +297,13 @@ class DouyinCDPManager:
             browser,
             f"--user-data-dir={self.profile_dir}",
             f"--remote-debugging-port={port}",
+            "--remote-allow-origins=*",
             "--no-first-run",
             "--no-default-browser-check",
+            "--disable-session-crashed-bubble",
             "--disable-background-timer-throttling",
             "--disable-renderer-backgrounding",
+            "--disable-blink-features=AutomationControlled",
             "--disable-features=TranslateUI",
         ]
         if headless:
@@ -281,33 +328,42 @@ class DouyinCDPManager:
                 stderr=subprocess.DEVNULL,
                 close_fds=True,
             )
-            # Wait briefly for CDP HTTP endpoint
-            deadline = time.time() + 10.0
+            deadline = time.time() + 15.0
             ready = False
+            active_port = port
             while time.time() < deadline:
-                if proc.poll() is not None:
-                    break
-                if self._get_douyin_ws_url(port, allow_any=True):
+                if self._get_douyin_ws_url(active_port, allow_any=True):
                     ready = True
+                    break
+                alt_port = self._read_devtools_port()
+                if alt_port and alt_port != active_port and self._get_douyin_ws_url(alt_port, allow_any=True):
+                    active_port = alt_port
+                    ready = True
+                    break
+                if proc.poll() is not None:
                     break
                 time.sleep(0.25)
             if not ready:
+                rc = proc.poll()
                 try:
-                    if proc.poll() is None:
+                    if rc is None:
                         proc.terminate()
                 except Exception:
                     pass
-                self._last_error = "浏览器调试端口启动超时"
+                self._last_error = f"浏览器调试端口启动超时 (exit={rc}, port={port})，请关闭残留 Chrome/Edge 窗口后重试"
+                self._log_diag(self._last_error + f" | browser={browser} | profile={self.profile_dir}")
                 return False
 
             self._proc = proc
-            self._port = port
+            self._port = active_port
             self._mode = "headless" if headless else "visible"
             self._last_error = ""
             self._ensure_watcher_locked()
+            self._log_diag(f"Launched CDP browser ok mode={self._mode} port={active_port}")
             return True
         except Exception as e:
             self._last_error = f"启动抖音窗口失败: {e}"
+            self._log_diag(self._last_error)
             return False
 
     def _get_douyin_ws_url(self, port: int, allow_any: bool = False) -> str:

@@ -1012,7 +1012,7 @@
     <div class="splash-card">
       <img class="splash-avatar" src="/static/assets/app_icon.png" alt="东东看板娘" />
       <div class="splash-title">东东视频下载工具箱</div>
-      <div class="splash-ver">v2.6.4 大卡秒开版</div>
+      <div class="splash-ver">v2.6.5 大卡秒开版</div>
       <div class="splash-bar"><div class="splash-bar-fill"></div></div>
       <div class="splash-tip">正在唤醒可爱小助手…（点击任意处跳过）</div>
     </div>
@@ -1027,7 +1027,7 @@
       <div class="brand">
         <img class="brand-icon" src="/static/assets/app_icon.png" alt="东东图标" />
         <div>
-          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.6.4 大卡秒开版</span></h1>
+          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.6.5 大卡秒开版</span></h1>
         </div>
       </div>
 
@@ -1679,16 +1679,16 @@
         const dyHasProfile = Boolean(h.douyin_has_profile);
 
         const pill = $('ext-status-pill');
-        pill.classList.toggle('ok', dyReady || dyLogged);
+        pill.classList.toggle('ok', dyReady || dyLogged || Boolean(h.douyin_tab_connected));
         if (dyVerify) {
+          pill.classList.remove('ok');
           $('ext-status-text').textContent = '抖音需验证 · 点此处理';
         } else if (dyReady) {
           $('ext-status-text').textContent = h.douyin_mode === 'headless' ? '抖音已登录（后台运行）' : '抖音已登录（已连接）';
-        } else if (dyLogged || dyHasProfile) {
-          $('ext-status-text').textContent = '抖音已登录（待唤醒）';
         } else if (h.douyin_tab_connected) {
-          $('ext-status-text').textContent = '抖音网页已连接（旧插件模式）';
-          pill.classList.add('ok');
+          $('ext-status-text').textContent = '抖音网页已连接（插件模式）';
+        } else if (dyLogged || dyHasProfile) {
+          $('ext-status-text').textContent = '抖音待连接 · 点「登录抖音」';
         } else {
           $('ext-status-text').textContent = '抖音未登录 · 点此登录';
         }

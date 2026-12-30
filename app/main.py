@@ -2471,7 +2471,7 @@ def health() -> Dict[str, Any]:
     return {
         "ok": True,
         "app_name": "东东视频下载工具箱",
-        "version": "2.6.4",
+        "version": "2.6.5",
         "ffmpeg": bool(get_ffmpeg_path()),
         "deno": bool(get_deno_path()),
         "auto_proxy": get_auto_proxy(),
@@ -2754,9 +2754,7 @@ def douyin_login_status() -> Dict[str, Any]:
 def douyin_login_open() -> Dict[str, Any]:
     _ensure_cdp_cleanup_worker()
     if douyin_cdp.is_available():
-        res = douyin_cdp.start_visible_login()
-        if res.get("ok"):
-            return res
+        return douyin_cdp.start_visible_login()
     target = "https://www.douyin.com/user/self?from_tab_name=main&showTab=like"
     browser = _find_chromium_binary()
     if browser:
