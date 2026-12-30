@@ -1012,7 +1012,7 @@
     <div class="splash-card">
       <img class="splash-avatar" src="/static/assets/app_icon.png" alt="东东看板娘" />
       <div class="splash-title">东东视频下载工具箱</div>
-      <div class="splash-ver">v2.6.6 大卡秒开版</div>
+      <div class="splash-ver">v2.7.0 极速离线版</div>
       <div class="splash-bar"><div class="splash-bar-fill"></div></div>
       <div class="splash-tip">正在唤醒可爱小助手…（点击任意处跳过）</div>
     </div>
@@ -1027,13 +1027,13 @@
       <div class="brand">
         <img class="brand-icon" src="/static/assets/app_icon.png" alt="东东图标" />
         <div>
-          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.6.6 大卡秒开版</span></h1>
+          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.7.0 极速离线版</span></h1>
         </div>
       </div>
 
       <div class="top-actions">
         <button id="btn-douyin-login" class="btn btn-pink btn-xs" onclick="openDouyinLogin()" title="首次扫码登录一次，登录完成后自动后台静默运行，无需再开浏览器或安装插件">📱 登录抖音</button>
-        <button class="btn btn-soft btn-xs" onclick="openDouyinSyncModal()" title="直接在工具箱内一键同步我的喜欢或指定收藏夹">📥 同步喜欢/收藏</button>
+        <button class="btn btn-soft btn-xs" onclick="openDouyinSyncModal()" title="一键同步喜欢/收藏夹并将所有封面与图文3图永久落盘到本地硬盘，秒开不限流">⚡ 同步/补全封面</button>
         <button class="btn btn-soft btn-xs" onclick="refreshAllData()" title="一键刷新整理台、分类、清理进度与连接状态">🔄 刷新</button>
         <button class="btn btn-soft btn-xs" onclick="document.getElementById('theme-strip-box').classList.toggle('hidden')" title="展开/收起外观与背景设置">🎨 外观</button>
         <span id="ext-status-pill" class="pill clickable" onclick="openDouyinLogin()" title="本地直连抖音状态（浏览器插件仅用于其他网站嗅探，可在「设置与插件」中查看）">
@@ -1545,22 +1545,26 @@
     </div>
   </div>
 
-  <!-- Douyin Local Direct Sync Modal (Zero Extension Needed) -->
+  <!-- Douyin Local Direct Sync & Offline Cover Backfill Modal -->
   <div id="douyin-sync-modal" class="modal-backdrop">
-    <div class="modal-card" style="max-width:480px;">
+    <div class="modal-card" style="max-width:520px;">
       <div class="modal-head">
-        <h3>📥 同步抖音喜欢 / 收藏夹（本地直连）</h3>
+        <h3>⚡ 同步抖音 / 补全本地离线封面</h3>
         <button class="btn btn-soft btn-xs" onclick="closeModal('douyin-sync-modal')">关闭</button>
       </div>
       <div class="modal-body" style="display:grid;gap:12px;">
-        <p style="margin:0;font-size:13px;color:var(--muted);">无需打开浏览器或安装插件，直接通过本地已登录的抖音账号同步到整理台。</p>
+        <p style="margin:0;font-size:13px;color:var(--muted);">通过批量列表接口（每页 20 条）补全所有黑底/@未知作者卡片的封面、图文 3 图、作者与点赞数，并<b>永久缓存到本地硬盘</b>实现秒开不限流（<b>100% 保留</b>你已标的有用/没用/分类/已清理状态）。</p>
+        <label style="display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer;font-weight:700;color:#be185d;">
+          <input type="radio" name="dy-sync-mode" value="backfill_all" checked onchange="toggleSyncFolderSelect()" />
+          <span>⚡ 一键全量补全（我的喜欢 + 全部收藏夹 + 封面落盘）</span>
+        </label>
         <label style="display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer;">
-          <input type="radio" name="dy-sync-mode" value="likes" checked onchange="toggleSyncFolderSelect()" />
-          <span>❤️ 同步「我的喜欢」全部视频</span>
+          <input type="radio" name="dy-sync-mode" value="likes" onchange="toggleSyncFolderSelect()" />
+          <span>❤️ 仅同步「我的喜欢」全部视频并落盘封面</span>
         </label>
         <label style="display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer;">
           <input type="radio" name="dy-sync-mode" value="collects" onchange="toggleSyncFolderSelect()" />
-          <span>⭐ 同步指定「收藏夹」</span>
+          <span>⭐ 仅同步指定「收藏夹」并落盘封面</span>
         </label>
         <div id="dy-sync-folder-wrap" class="hidden" style="display:flex;gap:8px;align-items:center;">
           <select id="dy-sync-folder-sel" class="select-sm" style="flex:1;padding:6px 10px;"></select>
@@ -1569,9 +1573,12 @@
         <div id="dy-sync-progress-box" class="hidden" style="padding:10px 12px;border-radius:10px;background:rgba(255,95,158,0.08);font-size:13px;color:#334155;">
           <div id="dy-sync-progress-text">准备中...</div>
         </div>
-        <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px;">
-          <button id="btn-dy-sync-stop" class="btn btn-soft btn-sm hidden" onclick="stopDouyinSync()">⏹ 停止</button>
-          <button id="btn-dy-sync-start" class="btn btn-pink btn-sm" onclick="startDouyinSync()">开始同步</button>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:4px;">
+          <button id="btn-dy-cache-only" class="btn btn-soft btn-xs" onclick="cacheExistingCovers()" title="不调任何抖音接口，仅将数据库中已有的封面链接并发落盘到本地硬盘">💾 仅缓存已有封面到本地</button>
+          <div style="display:flex;gap:8px;">
+            <button id="btn-dy-sync-stop" class="btn btn-soft btn-sm hidden" onclick="stopDouyinSync()">⏹ 停止</button>
+            <button id="btn-dy-sync-start" class="btn btn-pink btn-sm" onclick="startDouyinSync()">开始同步并落盘</button>
+          </div>
         </div>
       </div>
     </div>
@@ -1741,24 +1748,43 @@
         sel.innerHTML = `<option value="">读取失败：${esc(e.message)}</option>`;
       }
     }
+    let dySyncPollCount = 0;
     async function startDouyinSync() {
-      const mode = document.querySelector('input[name="dy-sync-mode"]:checked')?.value || 'likes';
+      const mode = document.querySelector('input[name="dy-sync-mode"]:checked')?.value || 'backfill_all';
       const sel = $('dy-sync-folder-sel');
       const collectsId = mode === 'collects' ? (sel.value || '') : '';
-      const folderName = mode === 'collects' ? (sel.options[sel.selectedIndex]?.dataset?.name || '') : '我的喜欢';
+      const folderName = mode === 'collects'
+        ? (sel.options[sel.selectedIndex]?.dataset?.name || '')
+        : (mode === 'backfill_all' ? '全量补全' : '我的喜欢');
       if (mode === 'collects' && !collectsId) {
         toast('请先选择一个收藏夹', 'err');
         return;
       }
+      dySyncPollCount = 0;
       $('dy-sync-progress-box').classList.remove('hidden');
-      $('dy-sync-progress-text').textContent = '正在启动本地直连同步...';
+      $('dy-sync-progress-text').textContent = '正在启动本地批量补全并缓存封面到硬盘...';
       try {
         await api('/api/douyin/sync-start', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ mode, collects_id: collectsId, folder_name: folderName }),
+          body: JSON.stringify({ mode, collects_id: collectsId, folder_name: folderName, cache_covers: true }),
         });
         $('btn-dy-sync-start').classList.add('hidden');
+        if ($('btn-dy-cache-only')) $('btn-dy-cache-only').disabled = true;
+        $('btn-dy-sync-stop').classList.remove('hidden');
+        pollDouyinSync();
+      } catch (e) {
+        toast(e.message, 'err');
+      }
+    }
+    async function cacheExistingCovers() {
+      dySyncPollCount = 0;
+      $('dy-sync-progress-box').classList.remove('hidden');
+      $('dy-sync-progress-text').textContent = '正在从静态图片 CDN 并发落盘已有封面（0 抖音接口调用）...';
+      try {
+        await api('/api/douyin/cache-existing-covers', { method: 'POST' });
+        $('btn-dy-sync-start').classList.add('hidden');
+        if ($('btn-dy-cache-only')) $('btn-dy-cache-only').disabled = true;
         $('btn-dy-sync-stop').classList.remove('hidden');
         pollDouyinSync();
       } catch (e) {
@@ -1767,7 +1793,7 @@
     }
     async function stopDouyinSync() {
       try { await api('/api/douyin/sync-stop', { method: 'POST' }); } catch (_) {}
-      toast('正在停止同步...', 'info');
+      toast('正在停止...', 'info');
     }
     async function pollDouyinSync() {
       clearTimeout(dySyncTimer);
@@ -1775,21 +1801,33 @@
         const st = await api('/api/douyin/sync-status');
         const box = $('dy-sync-progress-box');
         const txt = $('dy-sync-progress-text');
+        const totalCached = st.cover_cache_count || 0;
         if (st.running) {
           box.classList.remove('hidden');
           $('btn-dy-sync-start').classList.add('hidden');
+          if ($('btn-dy-cache-only')) $('btn-dy-cache-only').disabled = true;
           $('btn-dy-sync-stop').classList.remove('hidden');
-          txt.textContent = `正在同步「${st.folder_name || '抖音'}」：已读取 ${st.fetched || 0} 条 · 新导入 ${st.added || 0} 条`;
+          const curLabel = st.current_folder || st.folder_name || '抖音';
+          if (st.mode === 'cache_only') {
+            txt.textContent = `💾 正在落盘已有封面：已处理 ${st.fetched || 0} 条 · 新增本地文件 ${st.covers_cached || 0} 张（本地共 ${totalCached} 张）`;
+          } else {
+            txt.textContent = `⚡ 正在处理「${curLabel}」：扫描 ${st.fetched || 0} 条 · 新增 ${st.added || 0} · 更新 ${st.updated || 0} · 落盘 ${st.covers_cached || 0} 张（本地共 ${totalCached} 张）`;
+          }
+          dySyncPollCount++;
+          if (dySyncPollCount % 4 === 0 && currentTab === 'triage') {
+            loadTriageItems();
+          }
           dySyncTimer = setTimeout(pollDouyinSync, 1500);
         } else {
           $('btn-dy-sync-start').classList.remove('hidden');
+          if ($('btn-dy-cache-only')) $('btn-dy-cache-only').disabled = false;
           $('btn-dy-sync-stop').classList.add('hidden');
           if (st.error) {
             box.classList.remove('hidden');
-            txt.textContent = `⚠️ ${st.error}`;
+            txt.textContent = `⚠️ ${st.error}（已处理 ${st.fetched || 0} 条 · 已落盘 ${st.covers_cached || 0} 张）`;
           } else if (st.done) {
             box.classList.remove('hidden');
-            txt.textContent = `✅ 同步完成！共读取 ${st.fetched || 0} 条，新导入 ${st.added || 0} 条`;
+            txt.textContent = `✅ 完成！扫描 ${st.fetched || 0} 条 · 新增 ${st.added || 0} · 更新 ${st.updated || 0} · 新落盘 ${st.covers_cached || 0} 张（本地共 ${totalCached} 张，秒开就绪！）`;
             loadTriageItems();
           }
         }
@@ -2091,7 +2129,9 @@
           ? `✅ 有用${it.category ? '·' + it.category : ''}`
           : (it.decision === 'delete' ? '🗑 没用准备清理' : '⏳ 待决定');
 
-        const coverSrc = it.cover_url ? `/api/triage/cover?url=${encodeURIComponent(it.cover_url)}` : '';
+        const localFrames = Array.isArray(it.local_frames) ? it.local_frames.filter(Boolean) : [];
+        const proxyCover = it.cover_url ? `/api/triage/cover?url=${encodeURIComponent(it.cover_url)}` : '';
+        const coverSrc = it.local_cover || proxyCover;
         const durStr = it.kind === 'note' ? '🖼️ 图文' : (fmtDur(it.duration) || '🎬 视频');
         const tagsArr = String(it.tags || '').split(/\s+/).filter(Boolean).slice(0, 3);
         const pubDate = it.create_time ? new Date(it.create_time * 1000).toLocaleDateString('zh-CN') : '';
@@ -2104,8 +2144,26 @@
         if (it.cleanup_status === 'done') statusBadges += `<span class="mini-badge clean">🧹 抖音已清理</span>`;
         else if (it.cleanup_status === 'queued') statusBadges += `<span class="mini-badge">🧹 待清理</span>`;
 
+        const labels3 = localFrames.length === 3 ? ['开头', '中间', '结尾'] : (localFrames.length === 2 ? ['开头', '结尾'] : []);
+        let mediaHtml = '';
+        if (localFrames.length >= 2) {
+          mediaHtml = `<div class="thumb-strip" style="grid-template-columns:repeat(${localFrames.length},1fr);">
+            ${localFrames.map((u, i) => `<div class="thumb-cell"><img loading="lazy" decoding="async" src="${esc(u)}" alt="" onerror="handleThumbImgError(this)" />${labels3[i] ? `<span class="thumb-tag">${labels3[i]}</span>` : ''}</div>`).join('')}
+          </div>`;
+        } else if (coverSrc) {
+          const fallbackAttr = (it.local_cover && proxyCover)
+            ? `data-fb="${esc(proxyCover)}" onerror="if(this.dataset.fb){const u=this.dataset.fb;this.dataset.fb='';this.src=u;}else{this.style.display='none';this.nextElementSibling.style.display='flex';}"`
+            : `onerror="this.style.display='none';this.nextElementSibling.style.display='flex';"`;
+          mediaHtml = `<img loading="lazy" decoding="async" src="${esc(coverSrc)}" alt="" ${fallbackAttr} /><div class="cover-fallback" style="display:none;">🎬 点此直接播放预览<br/>${esc(it.author || '')}</div>`;
+        } else {
+          mediaHtml = `<div class="cover-fallback" style="flex-direction:column;gap:8px;">
+            <div>🎬 点此直接预览 · 待补全封面</div>
+            <button type="button" class="btn btn-pink btn-xs" onclick="event.stopPropagation(); openDouyinSyncModal()" style="padding:4px 10px;">⚡ 一键批量补全封面</button>
+          </div>`;
+        }
+
         return `
-          <div class="v-card ${decCls} ${focusedCls}" data-idx="${idx}" data-id="${it.id}" data-cached="${coverSrc ? '1' : '0'}">
+          <div class="v-card ${decCls} ${focusedCls}" data-idx="${idx}" data-id="${it.id}" data-cached="${(coverSrc || localFrames.length) ? '1' : '0'}">
             <div class="v-actions">
               <select class="card-cat-sel" data-id="${it.id}" data-cur="${esc(it.category || '')}" onchange="assignSingleCategory(${it.id}, this.value)">
                 ${catOptsBase}
@@ -2115,12 +2173,10 @@
             </div>
             <div class="cover-wrap" onclick="focusAndPreview(${idx}, ${it.id})">
               <input class="card-check" type="checkbox" ${checked} onclick="event.stopPropagation(); toggleSelectId(${it.id}, this.checked)" />
-              ${coverSrc
-                ? `<img loading="lazy" src="${esc(coverSrc)}" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" /><div class="cover-fallback" style="display:none;">🎬 点此直接播放预览<br/>${esc(it.author || '')}</div>`
-                : `<div class="cover-fallback">🎬 点此直接播放预览<br/>${esc(it.author || '')}</div>`}
+              ${mediaHtml}
               <span class="status-ribbon ${esc(it.decision)}">${esc(decLabel)}</span>
               <span class="dur-badge">${esc(durStr)}</span>
-              <button type="button" class="mini-badge" style="position:absolute;left:8px;bottom:8px;z-index:3;border:0;cursor:pointer;background:rgba(15,23,42,0.72);color:#fff;padding:3px 7px;" onclick="event.stopPropagation(); loadSingleCardThumbs(${it.id}, this.closest('.v-card'), this)" title="按需读取开头/中间/结尾3帧预览">🎞 3帧</button>
+              ${localFrames.length >= 2 ? '' : `<button type="button" class="mini-badge" style="position:absolute;left:8px;bottom:8px;z-index:3;border:0;cursor:pointer;background:rgba(15,23,42,0.72);color:#fff;padding:3px 7px;" onclick="event.stopPropagation(); loadSingleCardThumbs(${it.id}, this.closest('.v-card'), this)" title="按需读取开头/中间/结尾3帧预览">🎞 3帧</button>`}
               <div class="play-hover"><div class="play-circle">▶</div></div>
             </div>
             <div class="v-body">
@@ -2167,13 +2223,12 @@
           thumbCache.set(itemId, { frames: data.frames, author: data.author || '' });
           applyThumbFrames(card, data.frames, data.author || '');
           if (btn) btn.remove();
-        } else {
-          if (btn) { btn.disabled = false; btn.textContent = data && data.rate_limited ? '限流稍后' : '重试3帧'; }
-          if (data && data.error) toast(data.error, 'err');
+        } else if (btn) {
+          btn.disabled = false;
+          btn.textContent = '暂未读到';
         }
-      } catch (e) {
+      } catch (_) {
         if (btn) { btn.disabled = false; btn.textContent = '重试3帧'; }
-        toast(e.message, 'err');
       }
     }
 
@@ -2245,39 +2300,31 @@
           const data = await api(`/api/triage/items?${qs.toString()}`);
           const items = (data && data.items) || [];
           items.forEach((it) => {
-            if (it && it.cover_url) {
+            if (!it) return;
+            const urls = (Array.isArray(it.local_frames) && it.local_frames.length >= 2)
+              ? it.local_frames
+              : (it.local_cover ? [it.local_cover] : (it.cover_url ? [`/api/triage/cover?url=${encodeURIComponent(it.cover_url)}`] : []));
+            urls.forEach((u) => {
               const img = new Image();
               img.decoding = 'async';
-              img.src = `/api/triage/cover?url=${encodeURIComponent(it.cover_url)}`;
-            }
+              img.src = u;
+            });
           });
         } catch (_) {}
-      }, 350);
+      }, 250);
     }
 
     function attachThumbObserver(grid) {
+      // v2.7.0 zero-rate-limit mode: NEVER auto-call /api/triage/thumbs or /aweme/detail/ when browsing!
+      // All covers and 图文 3-frames come from local disk cache (data/covers/) via list_triage_items.
+      // Missing covers are filled in bulk via "⚡ 同步/补全封面" (20 items/call) or on-demand via "🎞 3帧".
       thumbEpoch++;
       thumbQueue.length = 0;
       if (thumbObserver) {
         thumbObserver.disconnect();
+        thumbObserver = null;
       }
-      // Instant cover-first mode: ONLY enqueue cards that have NO cover_url at all!
-      const cards = Array.from(grid.querySelectorAll('.v-card[data-id][data-cached="0"]'));
-      if (!cards.length) return;
-      if (typeof IntersectionObserver === 'undefined') {
-        cards.forEach((c) => enqueueThumbLoad(Number(c.dataset.id), c));
-        return;
-      }
-      thumbObserver = new IntersectionObserver((entries) => {
-        entries.forEach((ent) => {
-          if (ent.isIntersecting) {
-            const card = ent.target;
-            thumbObserver.unobserve(card);
-            enqueueThumbLoad(Number(card.dataset.id), card);
-          }
-        });
-      }, { rootMargin: '240px 0px' });
-      cards.forEach((c) => thumbObserver.observe(c));
+      void grid;
     }
 
     function updateCardAuthorIfMissing(card, author) {

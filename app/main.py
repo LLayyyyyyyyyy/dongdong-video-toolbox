@@ -79,6 +79,7 @@ DOMESTIC_DOMAINS = (
     "v.qq.com",
 )
 
+from app.cover_cache import cache_covers_batch, count_cached_cover_files
 from app.douyin_cdp import DouyinCDPManager
 
 db_lock = threading.Lock()
@@ -95,13 +96,17 @@ douyin_sync_state: Dict[str, Any] = {
     "mode": "",
     "collects_id": "",
     "folder_name": "",
+    "current_folder": "",
     "fetched": 0,
     "added": 0,
+    "updated": 0,
+    "covers_cached": 0,
     "cursor": "0",
     "done": False,
     "error": "",
 }
 _cdp_cleanup_thread_started = False
+_existing_cover_cache_running = False
 
 
 def touch_extension(page_url: str = "") -> None:
@@ -2471,7 +2476,7 @@ def health() -> Dict[str, Any]:
     return {
         "ok": True,
         "app_name": "东东视频下载工具箱",
-        "version": "2.6.6",
+        "version": "2.7.0",
         "ffmpeg": bool(get_ffmpeg_path()),
         "deno": bool(get_deno_path()),
         "auto_proxy": get_auto_proxy(),
@@ -2599,19 +2604,22 @@ def _local_cdp_cleanup_loop() -> None:
 
 
 class DouyinSyncStartRequest(BaseModel):
-    mode: str = "likes"  # likes | collects
+    mode: str = "backfill_all"  # backfill_all | likes | collects
     collects_id: str = ""
     folder_name: str = ""
     max_items: int = 10000
+    cache_covers: bool = True
 
 
-def _insert_synced_triage_items(items: List[Dict[str, Any]], source_type: str, source_list: str, collects_id: str) -> int:
+def _upsert_synced_triage_items(items: List[Dict[str, Any]], source_type: str, source_list: str, collects_id: str) -> Tuple[int, int]:
+    """Insert new items or refresh stale metadata/covers WITHOUT touching user decision/category/cleanup/download status."""
     if not items:
-        return 0
+        return 0, 0
     now = time.time()
     src_kind = "collects" if source_type == "collects" else "favorite"
     src_name = source_list or ("我的喜欢" if src_kind == "favorite" else "收藏夹")
     added = 0
+    updated = 0
     with db_lock, get_conn() as conn:
         for it in items:
             vid = str(it.get("video_id") or "").strip()
@@ -2620,36 +2628,84 @@ def _insert_synced_triage_items(items: List[Dict[str, Any]], source_type: str, s
             vkey = f"douyin {vid}"
             title = str(it.get("title") or f"抖音作品 {vid}")
             tags = " ".join(extract_hashtags(title)) if callable(globals().get("extract_hashtags")) else ""
-            meta = {
-                "aweme_type": int(it.get("aweme_type") or 0),
+            new_cover = str(it.get("cover_url") or "")
+            new_author = str(it.get("author") or "").strip()
+            new_author_id = str(it.get("author_id") or "").strip()
+            new_dur = int(it.get("duration") or 0)
+            new_digg = int(it.get("digg_count") or 0)
+            new_ct = int(it.get("create_time") or 0)
+            new_kind = str(it.get("kind") or "video")
+            new_aw_type = int(it.get("aweme_type") or 0)
+            new_meta = {
+                "aweme_type": new_aw_type,
                 "image_urls": it.get("image_urls") or [],
+                "image_url_groups": it.get("image_url_groups") or [],
                 "video_candidates": it.get("video_candidates") or [],
+                "cover_urls": it.get("cover_urls") or ([new_cover] if new_cover else []),
                 "audio_url": it.get("audio_url") or "",
-                "create_time": int(it.get("create_time") or 0),
+                "create_time": new_ct,
             }
             existing = conn.execute(
-                "SELECT id, cover_url, author FROM triage_items WHERE video_key = ?",
+                "SELECT id, title, tags, cover_url, author, author_id, duration, digg_count, create_time, meta_json FROM triage_items WHERE video_key = ?",
                 (vkey,),
             ).fetchone()
             if existing:
+                old_meta: Dict[str, Any] = {}
+                if existing["meta_json"]:
+                    try:
+                        old_meta = json.loads(existing["meta_json"])
+                    except Exception:
+                        old_meta = {}
+                merged_meta = dict(old_meta)
+                merged_meta["aweme_type"] = new_aw_type or old_meta.get("aweme_type", 0)
+                if new_meta["image_urls"]:
+                    merged_meta["image_urls"] = new_meta["image_urls"]
+                if new_meta["image_url_groups"]:
+                    merged_meta["image_url_groups"] = new_meta["image_url_groups"]
+                if new_meta["video_candidates"]:
+                    merged_meta["video_candidates"] = new_meta["video_candidates"]
+                if new_meta["cover_urls"]:
+                    merged_meta["cover_urls"] = new_meta["cover_urls"]
+                if new_meta["audio_url"]:
+                    merged_meta["audio_url"] = new_meta["audio_url"]
+                if new_ct > 0:
+                    merged_meta["create_time"] = new_ct
+
+                good_author = new_author if (new_author and new_author != "未知作者") else ""
                 conn.execute(
                     """
                     UPDATE triage_items
-                    SET cover_url = CASE WHEN cover_url = '' THEN ? ELSE cover_url END,
-                        author = CASE WHEN author IN ('', '未知作者') AND ? != '' THEN ? ELSE author END,
+                    SET title = CASE WHEN (title = '' OR title LIKE '抖音作品 %') AND ? != '' THEN ? ELSE title END,
+                        tags = CASE WHEN tags = '' AND ? != '' THEN ? ELSE tags END,
+                        cover_url = CASE WHEN ? != '' THEN ? ELSE cover_url END,
+                        author = CASE WHEN ? != '' THEN ? ELSE author END,
+                        author_id = CASE WHEN ? != '' THEN ? ELSE author_id END,
+                        duration = CASE WHEN ? > 0 THEN ? ELSE duration END,
+                        digg_count = CASE WHEN ? > 0 THEN ? ELSE digg_count END,
+                        create_time = CASE WHEN ? > 0 THEN ? ELSE create_time END,
+                        kind = CASE WHEN ? != '' THEN ? ELSE kind END,
+                        aweme_type = CASE WHEN ? > 0 THEN ? ELSE aweme_type END,
                         meta_json = ?,
                         updated_at = ?
                     WHERE id = ?
                     """,
                     (
-                        str(it.get("cover_url") or ""),
-                        str(it.get("author") or ""),
-                        str(it.get("author") or ""),
-                        json.dumps(meta, ensure_ascii=False),
+                        title, title,
+                        tags, tags,
+                        new_cover, new_cover,
+                        good_author, good_author,
+                        new_author_id, new_author_id,
+                        new_dur, new_dur,
+                        new_digg, new_digg,
+                        new_ct, new_ct,
+                        new_kind, new_kind,
+                        new_aw_type, new_aw_type,
+                        json.dumps(merged_meta, ensure_ascii=False),
                         now,
                         existing["id"],
                     ),
                 )
+                updated += 1
             else:
                 conn.execute(
                     """
@@ -2667,25 +2723,75 @@ def _insert_synced_triage_items(items: List[Dict[str, Any]], source_type: str, s
                         str(it.get("url") or f"https://www.douyin.com/video/{vid}"),
                         title,
                         tags,
-                        str(it.get("author") or "未知作者"),
-                        str(it.get("author_id") or ""),
-                        str(it.get("cover_url") or ""),
-                        int(it.get("duration") or 0),
-                        int(it.get("digg_count") or 0),
-                        int(it.get("create_time") or 0),
-                        str(it.get("kind") or "video"),
-                        int(it.get("aweme_type") or 0),
+                        new_author or "未知作者",
+                        new_author_id,
+                        new_cover,
+                        new_dur,
+                        new_digg,
+                        new_ct,
+                        new_kind,
+                        new_aw_type,
                         src_kind,
                         src_name,
                         str(collects_id or ""),
-                        json.dumps(meta, ensure_ascii=False),
+                        json.dumps(new_meta, ensure_ascii=False),
                         now,
                         now,
                     ),
                 )
                 added += 1
         conn.commit()
+    return added, updated
+
+
+def _insert_synced_triage_items(items: List[Dict[str, Any]], source_type: str, source_list: str, collects_id: str) -> int:
+    added, _ = _upsert_synced_triage_items(items, source_type, source_list, collects_id)
     return added
+
+
+def _sync_single_source(mode: str, collects_id: str, folder_name: str, max_items: int, cache_covers: bool) -> bool:
+    import random
+    douyin_sync_state["current_folder"] = folder_name
+    cursor = "0"
+    local_fetched = 0
+    max_pages = max(1, (max_items // 20) + 5)
+    for page_idx in range(max_pages):
+        if douyin_sync_state.get("stop_flag"):
+            return False
+        page = douyin_cdp.fetch_list_page(mode, collects_id, cursor)
+        if not page.get("ok"):
+            # Salvage any items Douyin's own page already loaded before reporting error
+            captured = douyin_cdp.drain_captured_items() if page_idx == 0 else []
+            if captured:
+                added, updated = _upsert_synced_triage_items(captured, mode, folder_name, collects_id)
+                douyin_sync_state["fetched"] = int(douyin_sync_state["fetched"]) + len(captured)
+                douyin_sync_state["added"] = int(douyin_sync_state["added"]) + added
+                douyin_sync_state["updated"] = int(douyin_sync_state["updated"]) + updated
+                if cache_covers:
+                    saved = cache_covers_batch(DATA_DIR, captured, max_workers=6)
+                    douyin_sync_state["covers_cached"] = int(douyin_sync_state["covers_cached"]) + saved
+            err = str(page.get("error") or "同步失败")
+            douyin_sync_state["error"] = err
+            if page.get("paused"):
+                threading.Thread(target=lambda r=err: douyin_cdp.show_for_verification(r), daemon=True).start()
+            return False
+        items = page.get("items") or []
+        if items:
+            added, updated = _upsert_synced_triage_items(items, mode, folder_name, collects_id)
+            local_fetched += len(items)
+            douyin_sync_state["fetched"] = int(douyin_sync_state["fetched"]) + len(items)
+            douyin_sync_state["added"] = int(douyin_sync_state["added"]) + added
+            douyin_sync_state["updated"] = int(douyin_sync_state["updated"]) + updated
+            if cache_covers:
+                saved = cache_covers_batch(DATA_DIR, items, max_workers=6)
+                douyin_sync_state["covers_cached"] = int(douyin_sync_state["covers_cached"]) + saved
+        next_c = str(page.get("next_cursor") or "")
+        douyin_sync_state["cursor"] = next_c
+        if not page.get("has_more") or not next_c or next_c == cursor or local_fetched >= max_items:
+            break
+        cursor = next_c
+        time.sleep(random.uniform(0.6, 1.0))
+    return True
 
 
 def _run_douyin_sync_thread(req: DouyinSyncStartRequest) -> None:
@@ -2694,9 +2800,12 @@ def _run_douyin_sync_thread(req: DouyinSyncStartRequest) -> None:
         "stop_flag": False,
         "mode": req.mode,
         "collects_id": req.collects_id,
-        "folder_name": req.folder_name or ("我的喜欢" if req.mode == "likes" else "收藏夹"),
+        "folder_name": req.folder_name or ("全量补全" if req.mode == "backfill_all" else ("我的喜欢" if req.mode == "likes" else "收藏夹")),
+        "current_folder": "",
         "fetched": 0,
         "added": 0,
+        "updated": 0,
+        "covers_cached": 0,
         "cursor": "0",
         "done": False,
         "error": "",
@@ -2707,29 +2816,23 @@ def _run_douyin_sync_thread(req: DouyinSyncStartRequest) -> None:
             if not ok:
                 douyin_sync_state["error"] = "请先点击左上角「📱 登录抖音」完成扫码登录"
                 return
-        cursor = "0"
-        max_pages = max(1, (req.max_items // 20) + 5)
-        for _ in range(max_pages):
-            if douyin_sync_state.get("stop_flag"):
-                break
-            page = douyin_cdp.fetch_list_page(req.mode, req.collects_id, cursor)
-            if not page.get("ok"):
-                err = str(page.get("error") or "同步失败")
-                douyin_sync_state["error"] = err
-                if page.get("paused"):
-                    threading.Thread(target=lambda r=err: douyin_cdp.show_for_verification(r), daemon=True).start()
-                break
-            items = page.get("items") or []
-            src_list = "我的喜欢" if req.mode == "likes" else (req.folder_name or f"收藏夹_{req.collects_id}")
-            added = _insert_synced_triage_items(items, req.mode, src_list, req.collects_id)
-            douyin_sync_state["fetched"] = int(douyin_sync_state["fetched"]) + len(items)
-            douyin_sync_state["added"] = int(douyin_sync_state["added"]) + added
-            next_c = str(page.get("next_cursor") or "")
-            douyin_sync_state["cursor"] = next_c
-            if not page.get("has_more") or not next_c or next_c == cursor or douyin_sync_state["fetched"] >= req.max_items:
-                break
-            cursor = next_c
-            time.sleep(0.45)
+        if req.mode == "backfill_all":
+            ok_likes = _sync_single_source("likes", "", "我的喜欢", req.max_items, req.cache_covers)
+            if ok_likes and not douyin_sync_state.get("stop_flag"):
+                try:
+                    folders = douyin_cdp.list_collects_folders()
+                except Exception:
+                    folders = []
+                for f in folders:
+                    if douyin_sync_state.get("stop_flag"):
+                        break
+                    fid = str(f.get("collects_id") or "")
+                    fname = str(f.get("name") or f"收藏夹_{fid}")
+                    if fid:
+                        _sync_single_source("collects", fid, fname, req.max_items, req.cache_covers)
+        else:
+            src_list = "我的喜欢" if req.mode == "likes" else (req.folder_name or (f"收藏夹_{req.collects_id}" if req.collects_id else "全部收藏"))
+            _sync_single_source(req.mode, req.collects_id, src_list, req.max_items, req.cache_covers)
         douyin_sync_state["done"] = True
     except Exception as e:
         douyin_sync_state["error"] = f"同步异常: {e}"
@@ -2813,7 +2916,76 @@ def douyin_sync_start(req: DouyinSyncStartRequest) -> Dict[str, Any]:
 
 @app.get("/api/douyin/sync-status")
 def douyin_sync_status() -> Dict[str, Any]:
-    return {"ok": True, **douyin_sync_state}
+    return {
+        "ok": True,
+        **douyin_sync_state,
+        "cover_cache_count": count_cached_cover_files(DATA_DIR),
+    }
+
+
+def _run_cache_existing_covers_thread() -> None:
+    douyin_sync_state.update({
+        "running": True,
+        "stop_flag": False,
+        "mode": "cache_only",
+        "collects_id": "",
+        "folder_name": "本地缓存已有封面",
+        "current_folder": "静态图片 CDN 并发落盘（0 接口调用）",
+        "fetched": 0,
+        "added": 0,
+        "updated": 0,
+        "covers_cached": 0,
+        "cursor": "0",
+        "done": False,
+        "error": "",
+    })
+    try:
+        with db_lock, get_conn() as conn:
+            rows = conn.execute(
+                "SELECT video_id, kind, cover_url, meta_json FROM triage_items WHERE cover_url != '' OR meta_json != ''"
+            ).fetchall()
+        batch: List[Dict[str, Any]] = []
+        for r in rows:
+            meta: Dict[str, Any] = {}
+            if r["meta_json"]:
+                try:
+                    meta = json.loads(r["meta_json"])
+                except Exception:
+                    meta = {}
+            c_url = str(r["cover_url"] or "")
+            imgs = meta.get("image_urls") or []
+            img_groups = meta.get("image_url_groups") or []
+            c_urls = meta.get("cover_urls") or ([c_url] if c_url else [])
+            if c_url or imgs or img_groups or c_urls:
+                batch.append({
+                    "video_id": str(r["video_id"] or ""),
+                    "kind": str(r["kind"] or "video"),
+                    "cover_url": c_url,
+                    "cover_urls": c_urls,
+                    "image_urls": imgs,
+                    "image_url_groups": img_groups,
+                })
+        chunk_size = 24
+        for i in range(0, len(batch), chunk_size):
+            if douyin_sync_state.get("stop_flag"):
+                break
+            chunk = batch[i:i + chunk_size]
+            saved = cache_covers_batch(DATA_DIR, chunk, max_workers=6)
+            douyin_sync_state["fetched"] = int(douyin_sync_state["fetched"]) + len(chunk)
+            douyin_sync_state["covers_cached"] = int(douyin_sync_state["covers_cached"]) + saved
+        douyin_sync_state["done"] = True
+    except Exception as e:
+        douyin_sync_state["error"] = f"本地缓存异常: {e}"
+    finally:
+        douyin_sync_state["running"] = False
+
+
+@app.post("/api/douyin/cache-existing-covers")
+def cache_existing_covers() -> Dict[str, Any]:
+    if douyin_sync_state.get("running"):
+        return {"ok": True, "already_running": True, "state": douyin_sync_state}
+    threading.Thread(target=_run_cache_existing_covers_thread, daemon=True).start()
+    return {"ok": True, "state": douyin_sync_state}
 
 
 @app.post("/api/douyin/sync-stop")

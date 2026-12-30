@@ -57,6 +57,30 @@ def _pick_free_port(preferred: int = 9223) -> int:
     return preferred
 
 
+def _is_heic_url(u: str) -> bool:
+    low = (u or "").lower()
+    return ".heic" in low or ".heif" in low or "format=heic" in low
+
+
+def _pick_urls(obj: Any) -> List[str]:
+    if not isinstance(obj, dict):
+        return []
+    ulist = obj.get("url_list") or obj.get("download_url_list") or []
+    if not isinstance(ulist, list):
+        return []
+    pref: List[str] = []
+    other: List[str] = []
+    for raw in ulist:
+        u = str(raw or "").strip()
+        if not u.startswith(("http://", "https://")):
+            continue
+        if _is_heic_url(u):
+            other.append(u)
+        else:
+            pref.append(u)
+    return pref + other
+
+
 def _normalize_aweme_item(aw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if not isinstance(aw, dict):
         return None
@@ -64,45 +88,84 @@ def _normalize_aweme_item(aw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if not vid:
         return None
     author_obj = aw.get("author") or {}
-    author = str(author_obj.get("nickname") or "未知作者").strip() or "未知作者"
-    author_id = str(author_obj.get("unique_id") or author_obj.get("short_id") or author_obj.get("sec_uid") or "").strip()
+    author = str(author_obj.get("nickname") or "").strip()
+    if not author:
+        author = "未知作者"
+    author_id = str(
+        author_obj.get("unique_id")
+        or author_obj.get("short_id")
+        or author_obj.get("uid")
+        or (str(author_obj.get("sec_uid") or "")[:12])
+        or ""
+    ).strip()
     desc = str(aw.get("desc") or "").strip()
     aw_type = int(aw.get("aweme_type") or 0)
-    images = aw.get("images") or aw.get("image_post_info", {}).get("images") or []
+    images = aw.get("images") or (aw.get("image_post_info") or {}).get("images") or []
     is_note = bool(images) or aw_type in (68, 150)
 
-    def _first_url(obj: Any) -> str:
-        if isinstance(obj, dict):
-            ulist = obj.get("url_list") or []
-            if ulist and isinstance(ulist, list):
-                return str(ulist[0] or "")
-        return ""
-
     image_urls: List[str] = []
+    image_url_groups: List[List[str]] = []
     if is_note and isinstance(images, list):
         for img in images:
-            if isinstance(img, dict):
-                u = _first_url(img) or _first_url(img.get("display_image")) or _first_url(img.get("owner_watermark_image"))
-                if u:
-                    image_urls.append(u)
+            if not isinstance(img, dict):
+                continue
+            group = _pick_urls(img) + _pick_urls(img.get("display_image")) + _pick_urls(img.get("owner_watermark_image"))
+            dedup: List[str] = []
+            for u in group:
+                if u not in dedup:
+                    dedup.append(u)
+            if dedup:
+                image_urls.append(dedup[0])
+                image_url_groups.append(dedup[:4])
 
     video = aw.get("video") or {}
-    cover_url = _first_url(video.get("cover")) or _first_url(video.get("origin_cover")) or _first_url(video.get("dynamic_cover"))
-    if not cover_url and image_urls:
-        cover_url = image_urls[0]
+    cover_urls: List[str] = []
+    for k in ("cover", "origin_cover", "dynamic_cover"):
+        for u in _pick_urls(video.get(k)):
+            if u not in cover_urls:
+                cover_urls.append(u)
+    if not cover_urls and image_urls:
+        cover_urls.append(image_urls[0])
+    elif image_urls and image_urls[0] not in cover_urls:
+        cover_urls.append(image_urls[0])
+    cover_url = cover_urls[0] if cover_urls else ""
 
     candidates: List[Dict[str, Any]] = []
-    play_addr = video.get("play_addr") or {}
-    for u in (play_addr.get("url_list") or []):
-        if u and isinstance(u, str) and u.startswith(("http://", "https://")):
-            candidates.append({"url": u, "label": "原画"})
-            break
+    seen_heights = set()
+    if not is_note:
+        for br in (video.get("bit_rate") or []):
+            if not isinstance(br, dict):
+                continue
+            if br.get("is_bytevc2") or "bytevc2" in str(br.get("gear_name") or "").lower():
+                continue
+            pa = br.get("play_addr") or {}
+            ulist = pa.get("url_list") or []
+            h = int(pa.get("height") or 720)
+            if ulist and isinstance(ulist[0], str) and ulist[0].startswith(("http://", "https://")) and h not in seen_heights:
+                seen_heights.add(h)
+                candidates.append({
+                    "format_id": f"dy_{h}",
+                    "height": h,
+                    "url": ulist[0].replace("playwm", "play"),
+                })
+        if not candidates:
+            play_addr = video.get("play_addr") or {}
+            for u in (play_addr.get("url_list") or []):
+                if u and isinstance(u, str) and u.startswith(("http://", "https://")):
+                    candidates.append({
+                        "format_id": "dy_best",
+                        "height": int(video.get("height") or 720),
+                        "url": u.replace("playwm", "play"),
+                    })
+                    break
+        candidates.sort(key=lambda c: int(c.get("height") or 0), reverse=True)
 
     music = aw.get("music") or {}
-    audio_url = _first_url(music.get("play_url"))
+    audio_list = _pick_urls(music.get("play_url"))
+    audio_url = audio_list[0] if audio_list else ""
 
     dur_ms = int(video.get("duration") or aw.get("duration") or 0)
-    duration = int(round(dur_ms / 1000)) if dur_ms > 1000 else int(dur_ms)
+    duration = int(round(dur_ms / 1000)) if dur_ms >= 1000 else int(dur_ms)
     stats = aw.get("statistics") or {}
     digg_count = int(stats.get("digg_count") or 0)
     create_time = int(aw.get("create_time") or 0)
@@ -117,13 +180,152 @@ def _normalize_aweme_item(aw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "author": author,
         "author_id": author_id,
         "cover_url": cover_url,
-        "video_candidates": candidates,
+        "cover_urls": cover_urls[:6],
+        "video_candidates": candidates[:4],
         "image_urls": image_urls,
+        "image_url_groups": image_url_groups,
         "audio_url": audio_url,
         "duration": duration,
         "digg_count": digg_count,
         "create_time": create_time,
     }
+
+
+_DOUYIN_HARVEST_JS = r"""
+(() => {
+  if (window.__ddHarvestInstalled) return true;
+  window.__ddHarvestInstalled = true;
+  window.__ddTemplates = window.__ddTemplates || {};
+  window.__ddCommonParams = window.__ddCommonParams || {
+    device_platform: "webapp",
+    aid: "6383",
+    channel: "channel_pc_web",
+    pc_client_type: "1",
+    version_code: "290100",
+    version_name: "29.1.0",
+    cookie_enabled: "true",
+    platform: "PC",
+  };
+  window.__ddSecUserId = window.__ddSecUserId || "";
+  window.__ddCsrf = window.__ddCsrf || "";
+  window.__ddExtraHeaders = window.__ddExtraHeaders || {};
+  window.__ddCaptured = window.__ddCaptured || [];
+
+  const parseBig = (raw) => {
+    if (!raw || typeof raw !== "string") return null;
+    const safe = raw.replace(/([:\[,]\s*)(-?\d{16,})(\s*[,\]\}])/g, '$1"$2"$3');
+    return JSON.parse(safe);
+  };
+  const classify = (u) => {
+    const s = String(u || "").toLowerCase();
+    if (s.includes("/aweme/v1/web/aweme/favorite")) return "favorite";
+    if (s.includes("/aweme/v1/web/collects/video/list") || s.includes("/aweme/v1/web/aweme/listcollection")) return "collects";
+    if (s.includes("/aweme/v1/web/collects/list")) return "collects_folders";
+    if (s.includes("/aweme/v1/web/aweme/detail")) return "detail";
+    if (s.includes("/aweme/v1/web/aweme/collect/")) return "action_collect";
+    if (s.includes("/aweme/v1/web/commit/item/digg/")) return "action_digg";
+    if (s.includes("/aweme/v1/web/user/profile/self")) return "profile_self";
+    return "";
+  };
+  const harvestHeaders = (raw) => {
+    if (!raw) return {};
+    const out = {};
+    const entries = raw instanceof Headers ? Array.from(raw.entries()) : (Array.isArray(raw) ? raw : Object.entries(raw));
+    for (const [k, v] of entries) {
+      const kl = String(k || "").toLowerCase();
+      const val = String(v || "");
+      if (!val) continue;
+      if (kl === "x-secsdk-csrf-token") { window.__ddCsrf = val; out[kl] = val; }
+      else if (kl === "uifid" || kl === "accept" || kl === "content-type") out[kl] = val;
+      else if (kl.startsWith("bd-ticket-guard-")) { window.__ddExtraHeaders[kl] = val; out[kl] = val; }
+    }
+    return out;
+  };
+  const saveTpl = (kind, rawUrl, hdrs) => {
+    const safeH = harvestHeaders(hdrs);
+    try {
+      const s = String(rawUrl || "");
+      const u = /^https?:\/\//i.test(s) ? new URL(s) : new URL(s, location.href);
+      if (kind) {
+        window.__ddTemplates[kind] = {
+          origin: u.origin,
+          pathname: u.pathname,
+          params: Object.fromEntries(u.searchParams.entries()),
+          headers: safeH,
+        };
+      }
+      for (const k of ["device_platform","aid","channel","pc_client_type","version_code","version_name","cookie_enabled","platform","webid","msToken","uifid","fp","sec_user_id"]) {
+        if (u.searchParams.has(k) && u.searchParams.get(k)) {
+          window.__ddCommonParams[k] = u.searchParams.get(k);
+          if (k === "sec_user_id" && !window.__ddSecUserId) window.__ddSecUserId = u.searchParams.get(k);
+        }
+      }
+    } catch {}
+  };
+  const captureJson = (kind, j) => {
+    if (!j || typeof j !== "object") return;
+    if (kind === "profile_self" && j.user && j.user.sec_uid) {
+      window.__ddSecUserId = String(j.user.sec_uid);
+      window.__ddCommonParams.sec_user_id = String(j.user.sec_uid);
+    }
+    if (kind === "favorite" || kind === "collects") {
+      const list = j.aweme_list || j.collects_video_list || j.aweme_infos || j.list || [];
+      if (Array.isArray(list) && list.length) {
+        window.__ddCaptured.push({ kind, list, ts: Date.now() });
+        if (window.__ddCaptured.length > 40) window.__ddCaptured.shift();
+      }
+    }
+  };
+  const origFetch = window.fetch;
+  if (typeof origFetch === "function") {
+    window.__ddOrigFetch = origFetch;
+    window.fetch = async function (...args) {
+      const reqUrl = typeof args[0] === "string" ? args[0] : (args[0] && args[0].url) || "";
+      const init = args[1] || {};
+      const kind = classify(reqUrl);
+      if (kind || String(reqUrl).includes("/aweme/")) saveTpl(kind, reqUrl, init.headers || (args[0] && args[0].headers));
+      const resp = await origFetch.apply(this, args);
+      try {
+        const tok = resp && resp.headers && resp.headers.get && resp.headers.get("x-secsdk-csrf-token");
+        if (tok) window.__ddCsrf = tok;
+        if (kind && !kind.startsWith("action_") && resp && resp.ok) {
+          resp.clone().text().then((t) => {
+            try { captureJson(kind, parseBig(t)); } catch {}
+          }).catch(() => {});
+        }
+      } catch {}
+      return resp;
+    };
+  }
+  const origOpen = XMLHttpRequest.prototype.open;
+  const origSet = XMLHttpRequest.prototype.setRequestHeader;
+  const origSend = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.open = function (m, u, ...rest) {
+    this.__ddUrl = u;
+    this.__ddHdrs = {};
+    return origOpen.call(this, m, u, ...rest);
+  };
+  XMLHttpRequest.prototype.setRequestHeader = function (k, v) {
+    if (this.__ddHdrs && k) { this.__ddHdrs[k] = v; harvestHeaders({ [k]: v }); }
+    return origSet.call(this, k, v);
+  };
+  XMLHttpRequest.prototype.send = function (...args) {
+    const kind = classify(this.__ddUrl);
+    if (kind || (this.__ddUrl && String(this.__ddUrl).includes("/aweme/"))) saveTpl(kind, this.__ddUrl, this.__ddHdrs);
+    this.addEventListener("load", function () {
+      try {
+        const tok = this.getResponseHeader && this.getResponseHeader("x-secsdk-csrf-token");
+        if (tok) window.__ddCsrf = tok;
+        if (kind && !kind.startsWith("action_") && this.status >= 200 && this.status < 300 && this.responseText) {
+          captureJson(kind, parseBig(this.responseText));
+        }
+      } catch {}
+    });
+    return origSend.apply(this, args);
+  };
+  return true;
+})();
+"""
 
 
 _DOUYIN_COMMON_JS = r"""
@@ -132,19 +334,58 @@ const __ddBaseParams = () => ({
   aid: "6383",
   channel: "channel_pc_web",
   pc_client_type: "1",
-  version_code: "190500",
-  version_name: "19.5.0",
+  version_code: "290100",
+  version_name: "29.1.0",
   cookie_enabled: "true",
   platform: "PC",
+  ...(window.__ddCommonParams || {}),
 });
-const __ddBuildUrl = (path, overrides = {}) => {
-  const p = new URLSearchParams({ ...__ddBaseParams(), ...overrides });
-  return location.origin + path + "?" + p.toString();
+const __ddBuildUrl = (path, overrides = {}, kind = "") => {
+  const tpl = kind && window.__ddTemplates ? window.__ddTemplates[kind] : null;
+  const base = tpl ? (tpl.origin + tpl.pathname) : (location.origin + path);
+  const p = new URLSearchParams({ ...__ddBaseParams(), ...(tpl ? tpl.params : {}) });
+  p.delete("a_bogus");
+  p.delete("X-Bogus");
+  p.delete("_signature");
+  for (const [k, v] of Object.entries(overrides || {})) {
+    if (v === null || typeof v === "undefined" || v === "") p.delete(k);
+    else p.set(k, String(v));
+  }
+  return base + "?" + p.toString();
 };
 const __ddParseBig = (txt) => {
   if (!txt) return null;
   const safe = String(txt).replace(/([:\[,]\s*)(-?\d{16,})(\s*[,\]\}])/g, '$1"$2"$3');
   return JSON.parse(safe);
+};
+const __ddResolveSecUserId = async () => {
+  if (window.__ddSecUserId) return window.__ddSecUserId;
+  if (window.__ddCommonParams && window.__ddCommonParams.sec_user_id) {
+    window.__ddSecUserId = String(window.__ddCommonParams.sec_user_id);
+    return window.__ddSecUserId;
+  }
+  try {
+    const rd = document.getElementById("RENDER_DATA");
+    if (rd && rd.textContent) {
+      const m = decodeURIComponent(rd.textContent).match(/"secUid"\s*:\s*"(MS4wLjABAAAA[^"]+)"/);
+      if (m && m[1]) { window.__ddSecUserId = m[1]; return m[1]; }
+    }
+  } catch {}
+  try {
+    const m = (document.documentElement.innerHTML || "").match(/"secUid"\s*:\s*"(MS4wLjABAAAA[^"]+)"/);
+    if (m && m[1]) { window.__ddSecUserId = m[1]; return m[1]; }
+  } catch {}
+  try {
+    const url = __ddBuildUrl("/aweme/v1/web/user/profile/self/", {}, "profile_self");
+    const r = await fetch(url, { credentials: "include" });
+    const j = __ddParseBig(await r.text());
+    if (j && j.user && j.user.sec_uid) {
+      window.__ddSecUserId = String(j.user.sec_uid);
+      if (window.__ddCommonParams) window.__ddCommonParams.sec_user_id = window.__ddSecUserId;
+      return window.__ddSecUserId;
+    }
+  } catch {}
+  return "";
 };
 const __ddGetCsrf = async (url, force = false) => {
   if (force) window.__ddCsrf = "";
@@ -393,6 +634,9 @@ class DouyinCDPManager:
             self._port = active_port
             self._mode = "headless" if headless else "visible"
             self._last_error = ""
+            ws_first = self._get_douyin_ws_url(active_port, allow_any=True)
+            if ws_first:
+                self._install_harvester_on_ws(ws_first)
             self._ensure_watcher_locked()
             self._log_diag(f"Launched CDP browser ok mode={self._mode} port={active_port}")
             return True
@@ -420,7 +664,28 @@ class DouyinCDPManager:
             return ""
         return ""
 
-    def eval_js(self, expression: str, timeout: float = 15.0) -> Any:
+    def _install_harvester_on_ws(self, ws_url: str) -> None:
+        if ws_connect is None or not ws_url:
+            return
+        try:
+            with ws_connect(ws_url, open_timeout=3.0, close_timeout=1.5, max_size=4 * 1024 * 1024) as ws:
+                for method, params in (
+                    ("Page.enable", {}),
+                    ("Page.addScriptToEvaluateOnNewDocument", {"source": _DOUYIN_HARVEST_JS}),
+                    ("Runtime.evaluate", {"expression": _DOUYIN_HARVEST_JS, "returnByValue": True}),
+                ):
+                    self._msg_id += 1
+                    rid = self._msg_id
+                    ws.send(json.dumps({"id": rid, "method": method, "params": params}))
+                    deadline = time.time() + 2.5
+                    while time.time() < deadline:
+                        raw = ws.recv(timeout=max(0.3, deadline - time.time()))
+                        if json.loads(raw).get("id") == rid:
+                            break
+        except Exception:
+            pass
+
+    def eval_js(self, expression: str, timeout: float = 15.0, install_harvester: bool = True) -> Any:
         if ws_connect is None:
             raise RuntimeError("websockets 不可用")
         with self._lock:
@@ -431,6 +696,7 @@ class DouyinCDPManager:
         if not ws_url:
             raise RuntimeError("未找到抖音页面标签")
 
+        full_expr = (_DOUYIN_HARVEST_JS + ";\n" + expression) if install_harvester else expression
         with self._cdp_lock:
             self._msg_id += 1
             req_id = self._msg_id
@@ -439,7 +705,7 @@ class DouyinCDPManager:
                     "id": req_id,
                     "method": "Runtime.evaluate",
                     "params": {
-                        "expression": expression,
+                        "expression": full_expr,
                         "awaitPromise": True,
                         "returnByValue": True,
                     },
@@ -457,6 +723,27 @@ class DouyinCDPManager:
                             raise RuntimeError(str(exc.get("text") or "JS execution error"))
                         return res.get("value")
         raise TimeoutError("CDP JS 执行超时")
+
+    def drain_captured_items(self) -> List[Dict[str, Any]]:
+        """Drain passively captured aweme_list entries collected from Douyin's own page requests."""
+        try:
+            raw = self.eval_js(
+                "(() => { const arr = (window.__ddCaptured || []).slice(); window.__ddCaptured = []; return arr; })()",
+                timeout=8.0,
+            )
+            if not isinstance(raw, list):
+                return []
+            out: List[Dict[str, Any]] = []
+            seen = set()
+            for entry in raw:
+                for aw in (entry.get("list") or []):
+                    norm = _normalize_aweme_item(aw)
+                    if norm and norm["video_id"] not in seen:
+                        seen.add(norm["video_id"])
+                        out.append(norm)
+            return out
+        except Exception:
+            return []
 
     def _ensure_watcher_locked(self) -> None:
         if self._watcher_started:
@@ -555,7 +842,7 @@ class DouyinCDPManager:
         (async () => {{
           {_DOUYIN_COMMON_JS}
           try {{
-            const url = __ddBuildUrl("/aweme/v1/web/collects/list/", {{ cursor: 0, count: 1 }});
+            const url = __ddBuildUrl("/aweme/v1/web/collects/list/", {{ cursor: 0, count: 1 }}, "collects_folders");
             const r = await fetch(url, {{ credentials: "include" }});
             const txt = await r.text();
             let j = null;
@@ -599,7 +886,7 @@ class DouyinCDPManager:
         js = f"""
         (async () => {{
           {_DOUYIN_COMMON_JS}
-          const url = __ddBuildUrl("/aweme/v1/web/aweme/detail/", {{ aweme_id: {json.dumps(vid)} }});
+          const url = __ddBuildUrl("/aweme/v1/web/aweme/detail/", {{ aweme_id: {json.dumps(vid)} }}, "detail");
           const r = await fetch(url, {{ credentials: "include" }});
           const txt = await r.text();
           let j = null;
@@ -642,12 +929,15 @@ class DouyinCDPManager:
         js = f"""
         (async () => {{
           {_DOUYIN_COMMON_JS}
-          const postRetry = async (url, body) => {{
+          const postRetry = async (url, body, kind) => {{
+            const tplH = (kind && window.__ddTemplates && window.__ddTemplates[kind] && window.__ddTemplates[kind].headers) || {{}};
             const sendOnce = async (forceCsrf) => {{
               const tok = await __ddGetCsrf(url, forceCsrf);
               const hdrs = {{
                 "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
                 "accept": "application/json, text/plain, */*",
+                ...(window.__ddExtraHeaders || {{}}),
+                ...tplH,
               }};
               if (tok) hdrs["x-secsdk-csrf-token"] = tok;
               const r = await fetch(url, {{ method: "POST", credentials: "include", headers: hdrs, body }});
@@ -677,9 +967,9 @@ class DouyinCDPManager:
           let didUncollect = false, didUnlike = false;
           const errors = [];
           if ({json.dumps(bool(do_uncollect))}) {{
-            const url = __ddBuildUrl("/aweme/v1/web/aweme/collect/", {{}});
+            const url = __ddBuildUrl("/aweme/v1/web/aweme/collect/", {{}}, "action_collect");
             const body = new URLSearchParams({{ aweme_id: {json.dumps(str(video_id))}, aweme_type: {json.dumps(str(aweme_type or 0))}, action: "0" }}).toString();
-            const res = await postRetry(url, body);
+            const res = await postRetry(url, body, "action_collect");
             const risk = isRisk(res);
             if (risk) return {{ ok: false, paused: true, didUncollect, didUnlike, error: risk }};
             if (res.ok && res.json && Number(res.json.status_code) === 0) didUncollect = true;
@@ -687,9 +977,9 @@ class DouyinCDPManager:
           }}
           if ({json.dumps(bool(do_unlike))}) {{
             if ({json.dumps(bool(do_uncollect))}) await new Promise((r) => setTimeout(r, 650 + Math.floor(Math.random() * 450)));
-            const url = __ddBuildUrl("/aweme/v1/web/commit/item/digg/", {{}});
+            const url = __ddBuildUrl("/aweme/v1/web/commit/item/digg/", {{}}, "action_digg");
             const body = new URLSearchParams({{ aweme_id: {json.dumps(str(video_id))}, item_type: "0", type: "0" }}).toString();
-            const res = await postRetry(url, body);
+            const res = await postRetry(url, body, "action_digg");
             const risk = isRisk(res);
             if (risk) return {{ ok: false, paused: true, didUncollect, didUnlike, error: risk }};
             if (res.ok && res.json && Number(res.json.status_code) === 0) didUnlike = true;
@@ -709,7 +999,7 @@ class DouyinCDPManager:
         js = f"""
         (async () => {{
           {_DOUYIN_COMMON_JS}
-          const url = __ddBuildUrl("/aweme/v1/web/aweme/detail/", {{ aweme_id: {json.dumps(vid)} }});
+          const url = __ddBuildUrl("/aweme/v1/web/aweme/detail/", {{ aweme_id: {json.dumps(vid)} }}, "detail");
           const r = await fetch(url, {{ credentials: "include" }});
           const txt = await r.text();
           let j = null;
@@ -750,8 +1040,8 @@ class DouyinCDPManager:
           {_DOUYIN_COMMON_JS}
           const out = [];
           let cursor = 0;
-          for (let i = 0; i < 10; i++) {{
-            const url = __ddBuildUrl("/aweme/v1/web/collects/list/", {{ cursor, count: 50 }});
+          for (let i = 0; i < 15; i++) {{
+            const url = __ddBuildUrl("/aweme/v1/web/collects/list/", {{ cursor, count: 50 }}, "collects_folders");
             const r = await fetch(url, {{ credentials: "include" }});
             const j = __ddParseBig(await r.text());
             if (!j || Number(j.status_code) !== 0) break;
@@ -763,8 +1053,8 @@ class DouyinCDPManager:
                 total: Number(f.total_number || 0),
               }});
             }}
-            if (!j.has_more) break;
-            cursor = j.cursor || cursor + list.length;
+            if (!j.has_more || !list.length) break;
+            cursor = j.cursor ?? cursor + list.length;
           }}
           return out;
         }})()
@@ -774,27 +1064,51 @@ class DouyinCDPManager:
 
     def fetch_list_page(self, mode: str, collects_id: str = "", cursor: str = "0") -> Dict[str, Any]:
         is_collects = (mode == "collects")
-        path = "/aweme/v1/web/collects/video/list/" if is_collects else "/aweme/v1/web/aweme/favorite/"
-        params: Dict[str, Any] = {"cursor": cursor, "count": 20}
-        if is_collects and collects_id:
-            params["collects_id"] = str(collects_id)
+        is_all_collects = is_collects and (not collects_id or str(collects_id) == "all")
+        if is_collects:
+            path = "/aweme/v1/web/aweme/listcollection/" if is_all_collects else "/aweme/v1/web/collects/video/list/"
+            kind = "collects"
+        else:
+            path = "/aweme/v1/web/aweme/favorite/"
+            kind = "favorite"
+        params: Dict[str, Any] = {"count": 20}
+        if is_collects:
+            params["cursor"] = str(cursor or "0")
+            if not is_all_collects:
+                params["collects_id"] = str(collects_id)
+        else:
+            params["max_cursor"] = str(cursor or "0")
         js = f"""
         (async () => {{
           {_DOUYIN_COMMON_JS}
-          const url = __ddBuildUrl({json.dumps(path)}, {json.dumps(params)});
+          const overrides = {json.dumps(params)};
+          const kind = {json.dumps(kind)};
+          if (kind === "favorite") {{
+            const secUid = await __ddResolveSecUserId();
+            if (secUid) overrides.sec_user_id = secUid;
+          }}
+          const url = __ddBuildUrl({json.dumps(path)}, overrides, kind);
           const r = await fetch(url, {{ credentials: "include" }});
-          const j = __ddParseBig(await r.text());
+          const txt = await r.text();
+          let j = null;
+          try {{ j = __ddParseBig(txt); }} catch {{}}
           if (r.status === 403 || r.status === 429) {{
             return {{ ok: false, paused: true, error: "HTTP " + r.status + " 风控/限流" }};
           }}
           if (!j || typeof j !== "object") return {{ ok: false, error: "列表接口返回为空" }};
           const sc = Number(j.status_code);
           if ([8, 2154, 10000, 3002060, 2096].includes(sc)) {{
-            return {{ ok: false, paused: true, error: "抖音登录态异常 (code=" + sc + ")" }};
+            return {{ ok: false, paused: true, error: "抖音登录态异常 (code=" + sc + " " + (j.status_msg || "") + ")" }};
           }}
-          const list = j.aweme_list || [];
-          const nextCursor = String(j.max_cursor ?? j.cursor ?? "");
-          return {{ ok: true, list, has_more: Boolean(j.has_more), next_cursor: nextCursor }};
+          if (!Number.isNaN(sc) && sc !== 0) {{
+            return {{ ok: false, error: "抖音接口返回错误 (code=" + sc + " " + (j.status_msg || "") + ")" }};
+          }}
+          const list = j.aweme_list || j.collects_video_list || j.aweme_infos || j.list || [];
+          const nextCursor = kind === "favorite"
+            ? String(j.max_cursor ?? "")
+            : String(j.cursor ?? j.max_cursor ?? "");
+          const hasMore = j.has_more === 1 || j.has_more === true;
+          return {{ ok: true, list, has_more: hasMore, next_cursor: nextCursor }};
         }})()
         """
         raw = self.eval_js(js, timeout=20.0)

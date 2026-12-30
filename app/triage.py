@@ -3,6 +3,7 @@ import io
 import json
 import mimetypes
 import re
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -17,6 +18,16 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.worksheet.datavalidation import DataValidation
 from pydantic import BaseModel
+
+from app.cover_cache import (
+    cache_covers_batch,
+    ext_to_media_type,
+    find_cached_cover_path,
+    find_cached_note_frame_paths,
+    find_cached_url_cover_path,
+    sanitize_vid,
+    save_url_cover_bytes,
+)
 
 ALLOWED_MEDIA_HOST_HINTS = (
     "douyinpic.com",
@@ -389,6 +400,23 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
             total_in_db = conn.execute("SELECT COUNT(*) FROM triage_items").fetchone()[0]
             conn.commit()
 
+        # Background-cache covers (and up to 3 images for 图文) to local disk so browsing is 100% instant & offline
+        cache_batch = [
+            {
+                "video_id": it.video_id,
+                "kind": it.kind,
+                "cover_url": it.cover_url,
+                "image_urls": it.image_urls or [],
+            }
+            for it in req.items
+            if it.video_id and (it.cover_url or it.image_urls)
+        ]
+        if cache_batch:
+            threading.Thread(
+                target=lambda b=cache_batch: cache_covers_batch(DATA_DIR, b, max_workers=6, opener=_open_cdn_resilient),
+                daemon=True,
+            ).start()
+
         return {"status": "ok", "inserted": inserted, "updated": updated, "total": total_in_db}
 
     @router.get("/api/triage/sync-state")
@@ -492,11 +520,33 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
                     seen_src.add(p)
                     sources_list.append(p)
 
+        out_items: List[Dict[str, Any]] = []
+        for r in rows:
+            d = dict(r)
+            vid = sanitize_vid(d.get("video_id") or "")
+            local_cov = ""
+            local_frames: List[str] = []
+            if vid:
+                if find_cached_cover_path(DATA_DIR, vid) is not None:
+                    local_cov = f"/api/triage/local-cover/{vid}"
+                note_paths = find_cached_note_frame_paths(DATA_DIR, vid)
+                if len(note_paths) >= 2:
+                    local_frames = [f"/api/triage/local-cover/{vid}/{i}" for i in range(len(note_paths))]
+                else:
+                    tdir = DATA_DIR / "thumbs" / vid
+                    if tdir.is_dir():
+                        tf = [f"/api/triage/thumb-file/{vid}/{i}.jpg" for i in range(3) if (tdir / f"{i}.jpg").is_file() and (tdir / f"{i}.jpg").stat().st_size > 100]
+                        if len(tf) >= 2:
+                            local_frames = tf
+            d["local_cover"] = local_cov
+            d["local_frames"] = local_frames
+            out_items.append(d)
+
         return {
             "total": filtered_total,
             "page": pg,
             "page_size": ps,
-            "items": [dict(r) for r in rows],
+            "items": out_items,
             "stats": {
                 "all": sum(dec_counts.values()),
                 "pending": dec_counts.get("pending", 0),
@@ -673,25 +723,62 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
         except Exception:
             return urllib.request.build_opener().open(req, timeout=timeout)
 
+    @router.get("/api/triage/local-cover/{vid}")
+    def serve_local_cover(vid: str) -> FileResponse:
+        p = find_cached_cover_path(DATA_DIR, vid)
+        if p is None:
+            raise HTTPException(status_code=404, detail="本地封面尚未缓存")
+        return FileResponse(
+            str(p),
+            media_type=ext_to_media_type(p.suffix),
+            headers={"Cache-Control": "public, max-age=31536000, immutable"},
+        )
+
+    @router.get("/api/triage/local-cover/{vid}/{idx}")
+    def serve_local_note_frame(vid: str, idx: int) -> FileResponse:
+        safe_v = sanitize_vid(vid)
+        if not safe_v or idx < 0 or idx > 2:
+            raise HTTPException(status_code=404, detail="本地图片不存在")
+        base = DATA_DIR / "covers"
+        for ext in (".jpg", ".webp", ".png", ".gif"):
+            p = base / f"{safe_v}_n{idx}{ext}"
+            if p.is_file() and p.stat().st_size >= 256:
+                return FileResponse(
+                    str(p),
+                    media_type=ext_to_media_type(ext),
+                    headers={"Cache-Control": "public, max-age=31536000, immutable"},
+                )
+        raise HTTPException(status_code=404, detail="本地图片尚未缓存")
+
     @router.get("/api/triage/cover")
     def proxy_triage_cover(url: str) -> Response:
         if not url or not _is_safe_cdn_url(url):
             raise HTTPException(status_code=400, detail="不支持的图片地址")
+        cached = find_cached_url_cover_path(DATA_DIR, url)
+        if cached is not None:
+            return FileResponse(
+                str(cached),
+                media_type=ext_to_media_type(cached.suffix),
+                headers={"Cache-Control": "public, max-age=604800"},
+            )
         req = urllib.request.Request(
             url,
             headers={
                 "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
                 "Referer": "https://www.douyin.com/",
+                "Accept": "image/avif,image/webp,image/png,image/jpeg,*/*;q=0.8",
             },
         )
         try:
             with _open_cdn_resilient(req, timeout=10) as resp:
                 data = resp.read()
                 ctype = resp.headers.get("Content-Type") or "image/jpeg"
+                saved = save_url_cover_bytes(DATA_DIR, url, data, ctype)
+                out_type = ext_to_media_type(saved.suffix) if saved is not None else ctype
                 return Response(
                     content=data,
-                    media_type=ctype,
-                    headers={"Cache-Control": "public, max-age=86400"},
+                    media_type=out_type,
+                    headers={"Cache-Control": "public, max-age=604800"},
                 )
         except Exception:
             raise HTTPException(status_code=404, detail="封面加载失败")
@@ -797,7 +884,10 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
             except Exception:
                 meta = {}
 
-        # Image-post (图文): pick first / middle / last image
+        # Image-post (图文): serve local disk-cached frames instantly first
+        note_paths = find_cached_note_frame_paths(DATA_DIR, vid)
+        if note_paths:
+            return {"frames": [f"/api/triage/local-cover/{vid}/{i}" for i in range(len(note_paths))], "source": "note_cache"}
         if it.get("kind") == "note" and meta.get("image_urls"):
             imgs = [str(u) for u in meta["image_urls"] if u]
             if imgs:
