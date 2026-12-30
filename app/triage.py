@@ -779,7 +779,7 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
         )
 
     @router.get("/api/triage/thumbs")
-    def get_triage_thumbs(item_id: int) -> Dict[str, Any]:
+    def get_triage_thumbs(item_id: int, force: bool = False) -> Dict[str, Any]:
         import subprocess
         with db_lock, get_conn() as conn:
             row = conn.execute("SELECT * FROM triage_items WHERE id = ?", (item_id,)).fetchone()
@@ -830,12 +830,15 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
             if cand.startswith(("http://", "https://")) and _is_safe_cdn_url(cand):
                 src = cand
 
-        # Skip repeated requests for recently failed/rate-limited/dead cards (10-min cooldown)
+        # Skip repeated requests for recently failed/rate-limited/dead cards (10-min cooldown, unless force=1)
         if not hasattr(get_triage_thumbs, "_fail_cache"):
             get_triage_thumbs._fail_cache = {}  # type: ignore[attr-defined]
-        fail_entry = get_triage_thumbs._fail_cache.get(item_id)  # type: ignore[attr-defined]
-        if fail_entry and (time.time() - fail_entry[0]) < 600.0:
-            return dict(fail_entry[1])
+        if not force:
+            fail_entry = get_triage_thumbs._fail_cache.get(item_id)  # type: ignore[attr-defined]
+            if fail_entry and (time.time() - fail_entry[0]) < 600.0:
+                cached_out = dict(fail_entry[1])
+                cached_out["cached_fail"] = True
+                return cached_out
 
         # Use logged-in local CDP / extension bridge only (skip unauthenticated fetch_douyin_detail probing)
         found_author = ""
