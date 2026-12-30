@@ -1012,7 +1012,7 @@
     <div class="splash-card">
       <img class="splash-avatar" src="/static/assets/app_icon.png" alt="东东看板娘" />
       <div class="splash-title">东东视频下载工具箱</div>
-      <div class="splash-ver">v2.6.5 大卡秒开版</div>
+      <div class="splash-ver">v2.6.6 大卡秒开版</div>
       <div class="splash-bar"><div class="splash-bar-fill"></div></div>
       <div class="splash-tip">正在唤醒可爱小助手…（点击任意处跳过）</div>
     </div>
@@ -1027,7 +1027,7 @@
       <div class="brand">
         <img class="brand-icon" src="/static/assets/app_icon.png" alt="东东图标" />
         <div>
-          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.6.5 大卡秒开版</span></h1>
+          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.6.6 大卡秒开版</span></h1>
         </div>
       </div>
 
@@ -2371,17 +2371,8 @@
           setCardFallbackText(job.card, '⚠️ 暂未读到封面<br/>可点标题预览或点「🎞 3帧」重试');
           thumbCache.set(job.itemId, { frames: [], author });
         } else if (data && data.rate_limited) {
-          const retries = Number(job.retries || 0);
-          if (retries < 1 && job.epoch === thumbEpoch && job.card.isConnected) {
-            thumbBackoffUntil = Date.now() + 15000;
-            nextDelay = 15000;
-            setCardFallbackText(job.card, '⏳ 触发抖音限流<br/>15秒后自动重试一次');
-            thumbQueue.push({ ...job, retries: retries + 1 });
-            toast('缩略图遇到抖音短暂限流，将在 15 秒后自动重试一次', 'err');
-          } else {
-            setCardFallbackText(job.card, '⚠️ 抖音限流中<br/>已跳过，点「🎞 3帧」可重试');
-            thumbCache.set(job.itemId, { frames: [], author });
-          }
+          setCardFallbackText(job.card, '🎬 暂无封面<br/>点标题直接预览');
+          thumbCache.set(job.itemId, { frames: [], author });
         } else if (data && data.deleted) {
           setCardFallbackText(job.card, '⚠️ 原作品已确认失效');
           thumbCache.set(job.itemId, { frames: [], author });

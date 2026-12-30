@@ -6,13 +6,13 @@ SetCompressorDictSize 32
 !include "MUI2.nsh"
 
 !define APP_NAME "东东视频下载工具箱"
-!define APP_VERSION "2.6.5"
+!define APP_VERSION "2.6.6"
 !define APP_EXE "东东视频下载工具箱.exe"
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\DongDongToolbox"
 
-Name "${APP_NAME} v2.6.5"
+Name "${APP_NAME} v2.6.6"
 !ifndef OUTFILE
-  !define OUTFILE "/home/antigravity/东东视频下载工具箱-v2.6.5-全离线安装程序.exe"
+  !define OUTFILE "/home/antigravity/东东视频下载工具箱-v2.6.6-全离线安装程序.exe"
 !endif
 !ifndef RUNTIME_DIR
   !define RUNTIME_DIR "/tmp/win_stage/runtime"

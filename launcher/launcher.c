@@ -8,7 +8,7 @@
 #include <wchar.h>
 #include <string.h>
 
-#define APP_TITLE_W L"东东视频下载工具箱 v2.6.5"
+#define APP_TITLE_W L"东东视频下载工具箱 v2.6.6"
 #define APP_PORT 8765
 
 static int dir_exists_w(const wchar_t *path) {
@@ -326,7 +326,7 @@ static int run_bootstrap(const wchar_t *exeDir, const wchar_t *exePath) {
         _snwprintf(
             msg,
             1199,
-            L"当前路径未包含内置离线环境 runtime\\，且缺失安装脚本 launcher\\bootstrap.ps1。\n\n当前程序路径：\n%ls\n\n请重新运行【东东视频下载工具箱-v2.6.5-全离线安装程序.exe】进行修复安装。",
+            L"当前路径未包含内置离线环境 runtime\\，且缺失安装脚本 launcher\\bootstrap.ps1。\n\n当前程序路径：\n%ls\n\n请重新运行【东东视频下载工具箱-v2.6.6-全离线安装程序.exe】进行修复安装。",
             exePath
         );
         MessageBoxW(NULL, msg, APP_TITLE_W, MB_OK | MB_ICONERROR);
@@ -354,7 +354,7 @@ static int run_bootstrap(const wchar_t *exeDir, const wchar_t *exePath) {
         _snwprintf(
             msg,
             1023,
-            L"无法启动 PowerShell 补齐环境。\n\n当前程序路径：\n%ls\n\n建议直接下载【东东视频下载工具箱-v2.6.5-全离线安装程序.exe】免网安装。",
+            L"无法启动 PowerShell 补齐环境。\n\n当前程序路径：\n%ls\n\n建议直接下载【东东视频下载工具箱-v2.6.6-全离线安装程序.exe】免网安装。",
             exePath
         );
         MessageBoxW(NULL, msg, APP_TITLE_W, MB_OK | MB_ICONERROR);
@@ -508,7 +508,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR pCmdLine, int nCmdSh
             _snwprintf(
                 msg,
                 2047,
-                L"内置离线环境校验未通过（实际为本地组件异常或被安全软件拦截）。\n\n当前程序路径：\n%ls\n\n详细诊断 (data\\dep_check.log)：\n%ls\n\n请重新运行【东东视频下载工具箱-v2.6.5-全离线安装程序.exe】修复。",
+                L"内置离线环境校验未通过（实际为本地组件异常或被安全软件拦截）。\n\n当前程序路径：\n%ls\n\n详细诊断 (data\\dep_check.log)：\n%ls\n\n请重新运行【东东视频下载工具箱-v2.6.6-全离线安装程序.exe】修复。",
                 exePath,
                 snip
             );
@@ -528,7 +528,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR pCmdLine, int nCmdSh
             _snwprintf(
                 msg,
                 2047,
-                L"当前目录缺少离线 runtime 环境，在线补齐也未能完成。\n\n当前程序路径：\n%ls\n\n建议直接运行【东东视频下载工具箱-v2.6.5-全离线安装程序.exe】或解压【v2.6.5 全离线便携版.zip】免网使用。\n\n日志摘要：\n%ls",
+                L"当前目录缺少离线 runtime 环境，在线补齐也未能完成。\n\n当前程序路径：\n%ls\n\n建议直接运行【东东视频下载工具箱-v2.6.6-全离线安装程序.exe】或解压【v2.6.6 全离线便携版.zip】免网使用。\n\n日志摘要：\n%ls",
                 exePath,
                 snip
             );

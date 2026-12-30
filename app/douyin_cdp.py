@@ -268,7 +268,36 @@ class DouyinCDPManager:
         with self._lock:
             self._stop_proc_locked()
 
-    def _launch_locked(self, headless: bool, url: str = DOUYIN_HOME_URL) -> bool:
+    def _kill_profile_orphans(self) -> None:
+        """Terminate ONLY orphaned Chromium processes whose command line references this exact profile_dir."""
+        target = str(self.profile_dir).replace("'", "''")
+        try:
+            if os.name == "nt":
+                ps_cmd = (
+                    f"Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | "
+                    f"Where-Object {{ ($_.Name -eq 'chrome.exe' -or $_.Name -eq 'msedge.exe') -and $_.CommandLine -like '*{target}*' }} | "
+                    f"ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}"
+                )
+                subprocess.run(
+                    ["powershell.exe", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_cmd],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=8,
+                    check=False,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+            for fname in ("lockfile", "SingletonLock", "SingletonSocket", "SingletonCookie", "DevToolsActivePort"):
+                try:
+                    p = self.profile_dir / fname
+                    if p.exists() or p.is_symlink():
+                        p.unlink()
+                except Exception:
+                    pass
+            self._log_diag("Cleaned orphaned profile processes and lock files")
+        except Exception as e:
+            self._log_diag(f"Failed to clean profile orphans: {e}")
+
+    def _launch_locked(self, headless: bool, url: str = DOUYIN_HOME_URL, _retried: bool = False) -> bool:
         browser = self.browser_finder()
         if not browser:
             self._last_error = "未检测到 Chrome 或 Edge 浏览器"
@@ -350,7 +379,13 @@ class DouyinCDPManager:
                         proc.terminate()
                 except Exception:
                     pass
-                self._last_error = f"浏览器调试端口启动超时 (exit={rc}, port={port})，请关闭残留 Chrome/Edge 窗口后重试"
+                # exit=21 is Chromium RESULT_CODE_PROFILE_IN_USE -> auto-clean ONLY our own profile orphans & retry once!
+                if rc == 21 and not _retried:
+                    self._log_diag("Got exit=21 (profile in use); auto-cleaning orphaned douyin_profile processes and retrying once")
+                    self._kill_profile_orphans()
+                    time.sleep(0.6)
+                    return self._launch_locked(headless=headless, url=url, _retried=True)
+                self._last_error = f"浏览器调试端口启动超时 (exit={rc}, port={port})"
                 self._log_diag(self._last_error + f" | browser={browser} | profile={self.profile_dir}")
                 return False
 
