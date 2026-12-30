@@ -447,37 +447,47 @@
       background: #ef4444;
     }
 
-    /* Video Card Grid */
+    /* Video Card Grid (v2.6.2 Large Card Default + Density Switch) */
     .triage-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(276px, 1fr));
-      gap: 12px;
+      grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
+      gap: 16px;
+    }
+    .triage-grid.density-normal {
+      grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+      gap: 14px;
+    }
+    .triage-grid.density-compact {
+      grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+      gap: 10px;
     }
     .v-card {
-      background: rgba(255,255,255,0.92);
+      background: rgba(255,255,255,0.94);
       border: 2px solid rgba(226,232,240,0.9);
-      border-radius: 14px;
+      border-radius: 16px;
       overflow: hidden;
       display: flex;
       flex-direction: column;
       transition: transform 0.14s, border-color 0.14s, box-shadow 0.14s;
     }
-    .v-card:hover { transform: translateY(-2px); box-shadow: 0 8px 22px rgba(31,41,85,0.10); }
+    .v-card:hover { transform: translateY(-2px); box-shadow: 0 10px 26px rgba(31,41,85,0.12); }
     .v-card.focused { border-color: #a855f7; box-shadow: 0 0 0 3px rgba(168,85,247,0.22); }
-    .v-card.dec-keep { border-color: rgba(22,163,74,0.55); background: rgba(240,253,244,0.93); }
-    .v-card.dec-delete { border-color: rgba(225,29,72,0.45); background: rgba(255,241,242,0.90); opacity: 0.88; }
+    .v-card.dec-keep { border-color: rgba(22,163,74,0.55); background: rgba(240,253,244,0.94); }
+    .v-card.dec-delete { border-color: rgba(225,29,72,0.45); background: rgba(255,241,242,0.92); opacity: 0.9; }
 
     .cover-wrap {
       position: relative;
-      height: 156px;
-      background: linear-gradient(135deg, #e0e7ff, #fce7f3);
+      height: 280px;
+      background: #0f172a;
       overflow: hidden;
       cursor: pointer;
     }
+    .triage-grid.density-normal .cover-wrap { height: 210px; }
+    .triage-grid.density-compact .cover-wrap { height: 150px; }
     .cover-wrap img {
       width: 100%;
       height: 100%;
-      object-fit: cover;
+      object-fit: contain;
       display: block;
     }
     .thumb-strip {
@@ -494,11 +504,12 @@
       width: 100%;
       height: 100%;
       overflow: hidden;
+      background: #0f172a;
     }
     .thumb-cell img {
       width: 100%;
       height: 100%;
-      object-fit: cover;
+      object-fit: contain;
       display: block;
     }
     .thumb-tag {
@@ -596,41 +607,44 @@
       flex: 1;
     }
     .v-title {
-      font-size: 13px;
-      font-weight: 700;
-      line-height: 1.4;
+      font-size: 16px;
+      font-weight: 800;
+      line-height: 1.45;
       display: -webkit-box;
-      -webkit-line-clamp: 2;
+      -webkit-line-clamp: 3;
       -webkit-box-orient: vertical;
       overflow: hidden;
-      min-height: 36px;
+      min-height: 46px;
       cursor: pointer;
     }
+    .triage-grid.density-normal .v-title { font-size: 14px; -webkit-line-clamp: 2; min-height: 40px; }
+    .triage-grid.density-compact .v-title { font-size: 13px; -webkit-line-clamp: 2; min-height: 36px; }
     .v-meta {
       display: flex;
       justify-content: space-between;
       align-items: center;
       gap: 6px;
-      font-size: 11px;
+      font-size: 13px;
       color: var(--muted);
     }
+    .triage-grid.density-compact .v-meta { font-size: 11px; }
     .v-author {
       font-weight: 700;
       color: #475569;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
-      max-width: 165px;
+      max-width: 240px;
     }
     .v-tags {
       display: flex;
-      gap: 4px;
+      gap: 5px;
       flex-wrap: wrap;
-      min-height: 18px;
+      min-height: 20px;
     }
     .v-tag {
-      font-size: 10px;
-      padding: 1px 6px;
+      font-size: 12px;
+      padding: 2px 7px;
       border-radius: 6px;
       background: #eef2ff;
       color: #4f46e5;
@@ -998,7 +1012,7 @@
     <div class="splash-card">
       <img class="splash-avatar" src="/static/assets/app_icon.png" alt="东东看板娘" />
       <div class="splash-title">东东视频下载工具箱</div>
-      <div class="splash-ver">v2.6.1 秒开版</div>
+      <div class="splash-ver">v2.6.2 大卡秒开版</div>
       <div class="splash-bar"><div class="splash-bar-fill"></div></div>
       <div class="splash-tip">正在唤醒可爱小助手…（点击任意处跳过）</div>
     </div>
@@ -1013,7 +1027,7 @@
       <div class="brand">
         <img class="brand-icon" src="/static/assets/app_icon.png" alt="东东图标" />
         <div>
-          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.6.1 秒开版</span></h1>
+          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.6.2 大卡秒开版</span></h1>
         </div>
       </div>
 
@@ -1082,6 +1096,7 @@
           </div>
           <div class="btn-group">
             <button class="btn btn-soft btn-xs" onclick="openDouyinLogin()" title="打开抖音喜欢/收藏页面实时核验是否已清理完成">🔍 核验抖音</button>
+            <button id="btn-verify-sample" class="btn btn-soft btn-xs" onclick="verifyCleanupSample()" title="随机抽查最近 5 条已清理记录，确认抖音服务端已真正取消点赞/收藏">🧪 抽查已清理</button>
             <button id="btn-pause-cleanup" class="btn btn-soft btn-xs" onclick="pauseCleanup()">⏸ 暂停</button>
             <button id="btn-resume-cleanup" class="btn btn-success btn-xs" onclick="resumeCleanup()">▶ 继续</button>
             <a class="btn btn-soft btn-xs" href="/api/cleanup/history-xlsx">📥 备份</a>
@@ -1154,6 +1169,11 @@
             <option value="shortest">最短视频优先</option>
             <option value="most_liked">最多点赞优先</option>
           </select>
+          <div class="btn-group" id="density-pills" style="gap:4px;" title="切换卡片大小（自动记住）">
+            <button type="button" class="btn btn-pink btn-xs" data-density="large" onclick="setCardDensity('large')">大卡</button>
+            <button type="button" class="btn btn-soft btn-xs" data-density="normal" onclick="setCardDensity('normal')">标准</button>
+            <button type="button" class="btn btn-soft btn-xs" data-density="compact" onclick="setCardDensity('compact')">紧凑</button>
+          </div>
         </div>
 
         <!-- Batch Operations Bar -->
@@ -2157,11 +2177,57 @@
       }
     }
 
+    function setCardDensity(mode = 'large') {
+      const m = (mode === 'normal' || mode === 'compact') ? mode : 'large';
+      const grid = $('triage-grid');
+      if (grid) {
+        grid.classList.toggle('density-normal', m === 'normal');
+        grid.classList.toggle('density-compact', m === 'compact');
+      }
+      document.querySelectorAll('#density-pills button').forEach((b) => {
+        const active = b.dataset.density === m;
+        b.classList.toggle('btn-pink', active);
+        b.classList.toggle('btn-soft', !active);
+      });
+      try { localStorage.setItem('dd_card_density', m); } catch (_) {}
+    }
+
+    function initCardDensity() {
+      let saved = 'large';
+      try { saved = localStorage.getItem('dd_card_density') || 'large'; } catch (_) {}
+      setCardDensity(saved);
+    }
+    initCardDensity();
+
+    async function verifyCleanupSample() {
+      const btn = $('btn-verify-sample');
+      if (btn) { btn.disabled = true; btn.textContent = '抽查中...'; }
+      try {
+        const res = await api('/api/cleanup/verify-sample?count=5&requeue=true', { method: 'POST' });
+        if (!res.ok) {
+          toast(res.error || '抽查失败', 'err');
+        } else if (!res.checked) {
+          toast(res.message || '暂无可抽查的已清理记录', 'info');
+        } else if (res.still_dirty > 0) {
+          toast(`⚠️ 抽查 ${res.checked} 条：${res.confirmed_clean} 条已彻底清理，${res.still_dirty} 条未取消掉，已自动重新排队！`, 'err');
+          loadCleanupStatus();
+        } else {
+          toast(`✅ 抽查 ${res.checked} 条全部确认已在抖音彻底取消点赞/收藏（${res.confirmed_clean}/${res.checked}）！`, 'ok');
+        }
+      } catch (e) {
+        toast('抽查失败：' + e.message, 'err');
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '🧪 抽查已清理'; }
+      }
+    }
+
     function prefetchNextPageCovers() {
       const maxPage = Math.max(1, Math.ceil((triageState.total || 0) / (triageState.page_size || 48)));
       const nextPage = triageState.page + 1;
       if (nextPage > maxPage) return;
-      const pKey = [triageState.filterDecision, triageState.filterCategory, $('f-source')?.value || '', $('f-kind')?.value || '', $('f-search')?.value || '', nextPage].join('|');
+      const qVal = ($('f-q')?.value || '').trim();
+      const sortVal = $('f-sort')?.value || 'recent';
+      const pKey = [triageState.filterDecision, triageState.filterCategory, $('f-source')?.value || '', $('f-kind')?.value || '', qVal, sortVal, nextPage].join('|');
       if (pKey === lastPrefetchKey) return;
       lastPrefetchKey = pKey;
       setTimeout(async () => {
@@ -2173,8 +2239,8 @@
             category: triageState.filterCategory || '',
             source_name: $('f-source')?.value || '',
             kind: $('f-kind')?.value || '',
-            search: ($('f-search')?.value || '').trim(),
-            sort: $('f-sort')?.value || 'newest',
+            q: qVal,
+            sort: sortVal,
           });
           const data = await api(`/api/triage/items?${qs.toString()}`);
           const items = (data && data.items) || [];

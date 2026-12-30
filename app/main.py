@@ -2471,7 +2471,7 @@ def health() -> Dict[str, Any]:
     return {
         "ok": True,
         "app_name": "东东视频下载工具箱",
-        "version": "2.6.1",
+        "version": "2.6.2",
         "ffmpeg": bool(get_ffmpeg_path()),
         "deno": bool(get_deno_path()),
         "auto_proxy": get_auto_proxy(),
@@ -3529,6 +3529,74 @@ def resume_cleanup() -> Dict[str, Any]:
         count = cur.rowcount
         conn.commit()
     return {"paused": False, "resumed_count": count}
+
+
+@app.post("/api/cleanup/verify-sample")
+def verify_cleanup_sample(count: int = 5, requeue: bool = True) -> Dict[str, Any]:
+    """Spot-check recently cleaned Douyin videos via live detail API (user_digged / collect_stat)."""
+    if not douyin_cdp.is_ready():
+        if not (douyin_cdp.has_saved_profile() and douyin_cdp.ensure_background_ready()):
+            return {
+                "ok": False,
+                "error": "请先点击左上角「📱 登录抖音」完成连接后再抽查核验",
+            }
+    limit = max(1, min(int(count or 5), 10))
+    with db_lock, get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, video_id, title, do_uncollect, do_unlike
+            FROM cleanup_queue
+            WHERE platform = 'douyin' AND status = 'done'
+            ORDER BY done_at DESC, id DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ).fetchall()
+    if not rows:
+        return {"ok": True, "checked": 0, "confirmed_clean": 0, "still_dirty": 0, "details": [], "message": "暂无已清理记录可供抽查"}
+
+    details: List[Dict[str, Any]] = []
+    confirmed = 0
+    dirty_ids: List[int] = []
+    for r in rows:
+        job = dict(r)
+        vid = str(job["video_id"])
+        chk = douyin_cdp.verify_cleaned_state(vid, timeout=10.0)
+        if not chk.get("ok"):
+            details.append({"video_id": vid, "title": job.get("title", ""), "status": "unknown", "error": chk.get("error", "")})
+            if chk.get("risk"):
+                break
+            continue
+        still_liked = bool(job.get("do_unlike")) and int(chk.get("user_digged") or 0) == 1
+        still_collected = bool(job.get("do_uncollect")) and int(chk.get("collect_stat") or 0) == 1
+        if chk.get("deleted") or (not still_liked and not still_collected):
+            confirmed += 1
+            details.append({"video_id": vid, "title": job.get("title", ""), "status": "clean"})
+        else:
+            dirty_ids.append(int(job["id"]))
+            details.append({
+                "video_id": vid,
+                "title": job.get("title", ""),
+                "status": "dirty",
+                "still_liked": still_liked,
+                "still_collected": still_collected,
+            })
+        time.sleep(0.5)
+
+    if requeue and dirty_ids:
+        with db_lock, get_conn() as conn:
+            for jid in dirty_ids:
+                conn.execute("UPDATE cleanup_queue SET status = 'pending', error = '抽查发现未彻底取消，已自动重排' WHERE id = ?", (jid,))
+            conn.commit()
+
+    return {
+        "ok": True,
+        "checked": len(details),
+        "confirmed_clean": confirmed,
+        "still_dirty": len(dirty_ids),
+        "requeued": len(dirty_ids) if requeue else 0,
+        "details": details,
+    }
 
 
 @app.get("/api/cleanup/history")

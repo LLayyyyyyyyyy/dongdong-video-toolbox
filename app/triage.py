@@ -931,8 +931,8 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
                     "-ss", str(ts),
                     "-i", src,
                     "-frames:v", "1",
-                    "-vf", "scale=320:-2",
-                    "-q:v", "6",
+                    "-vf", "scale=480:-2",
+                    "-q:v", "5",
                     str(dst),
                 ]
                 try:

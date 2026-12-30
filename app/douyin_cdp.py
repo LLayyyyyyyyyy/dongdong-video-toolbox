@@ -598,6 +598,48 @@ class DouyinCDPManager:
         res = self.eval_js(js, timeout=22.0)
         return res if isinstance(res, dict) else {"ok": False, "paused": False, "error": "本地窗口无响应"}
 
+    def verify_cleaned_state(self, video_id: str, timeout: float = 10.0) -> Dict[str, Any]:
+        vid = str(video_id or "").strip()
+        if not vid:
+            return {"ok": False, "error": "缺少作品 ID"}
+        js = f"""
+        (async () => {{
+          {_DOUYIN_COMMON_JS}
+          const url = __ddBuildUrl("/aweme/v1/web/aweme/detail/", {{ aweme_id: {json.dumps(vid)} }});
+          const r = await fetch(url, {{ credentials: "include" }});
+          const txt = await r.text();
+          let j = null;
+          try {{ j = __ddParseBig(txt); }} catch {{}}
+          if (r.status === 403 || r.status === 429) {{
+            return {{ ok: false, risk: true, error: "HTTP " + r.status + " 限流/风控" }};
+          }}
+          if (!j || typeof j !== "object") return {{ ok: false, error: "接口返回为空" }};
+          const sc = Number(j.status_code);
+          if ([8, 2154, 10000, 3002060, 2096].includes(sc)) {{
+            return {{ ok: false, risk: true, error: "抖音登录态异常 (code=" + sc + ")" }};
+          }}
+          if (j.filter_detail && j.filter_detail.filter_reason) {{
+            return {{ ok: true, deleted: true, user_digged: 0, collect_stat: 0, title: "" }};
+          }}
+          if (!j.aweme_detail) {{
+            if ([2, 10200, 2053].includes(sc)) {{
+              return {{ ok: true, deleted: true, user_digged: 0, collect_stat: 0, title: "" }};
+            }}
+            return {{ ok: false, error: "详情为空" }};
+          }}
+          const d = j.aweme_detail;
+          return {{
+            ok: true,
+            deleted: false,
+            user_digged: Number(d.user_digged || 0),
+            collect_stat: Number(d.collect_stat || 0),
+            title: String(d.desc || "").slice(0, 60),
+          }};
+        }})()
+        """
+        res = self.eval_js(js, timeout=timeout)
+        return res if isinstance(res, dict) else {"ok": False, "error": "本地窗口无响应"}
+
     def list_collects_folders(self) -> List[Dict[str, Any]]:
         js = f"""
         (async () => {{
