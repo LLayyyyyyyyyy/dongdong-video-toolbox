@@ -531,11 +531,18 @@
       align-items: center;
       justify-content: center;
       flex-direction: column;
-      color: #6366f1;
-      font-size: 12px;
+      color: #a5b4fc;
+      font-size: 13px;
       font-weight: 700;
       padding: 12px;
       text-align: center;
+      position: relative;
+      z-index: 3;
+    }
+    .cover-fallback button {
+      position: relative;
+      z-index: 4;
+      pointer-events: auto;
     }
     .card-check {
       position: absolute;
@@ -545,7 +552,7 @@
       height: 20px;
       accent-color: var(--accent);
       cursor: pointer;
-      z-index: 3;
+      z-index: 5;
     }
     .dur-badge {
       position: absolute;
@@ -557,6 +564,8 @@
       font-weight: 700;
       padding: 2px 7px;
       border-radius: 6px;
+      z-index: 4;
+      pointer-events: none;
     }
     .status-ribbon {
       position: absolute;
@@ -572,6 +581,8 @@
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+      z-index: 4;
+      pointer-events: none;
     }
     .status-ribbon.keep { background: rgba(22,163,74,0.92); }
     .status-ribbon.delete { background: rgba(225,29,72,0.92); }
@@ -584,8 +595,11 @@
       background: rgba(15,23,42,0.18);
       opacity: 0;
       transition: opacity 0.15s;
+      pointer-events: none;
+      z-index: 2;
     }
     .cover-wrap:hover .play-hover { opacity: 1; }
+    .cover-wrap.no-cover:hover .play-hover { opacity: 0; }
     .play-circle {
       width: 44px;
       height: 44px;
@@ -1012,7 +1026,7 @@
     <div class="splash-card">
       <img class="splash-avatar" src="/static/assets/app_icon.png" alt="东东看板娘" />
       <div class="splash-title">东东视频下载工具箱</div>
-      <div class="splash-ver">v2.7.0 极速离线版</div>
+      <div class="splash-ver">v2.7.1 极速离线版</div>
       <div class="splash-bar"><div class="splash-bar-fill"></div></div>
       <div class="splash-tip">正在唤醒可爱小助手…（点击任意处跳过）</div>
     </div>
@@ -1027,7 +1041,7 @@
       <div class="brand">
         <img class="brand-icon" src="/static/assets/app_icon.png" alt="东东图标" />
         <div>
-          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.7.0 极速离线版</span></h1>
+          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.7.1 极速离线版</span></h1>
         </div>
       </div>
 
@@ -1572,6 +1586,9 @@
         </div>
         <div id="dy-sync-progress-box" class="hidden" style="padding:10px 12px;border-radius:10px;background:rgba(255,95,158,0.08);font-size:13px;color:#334155;">
           <div id="dy-sync-progress-text">准备中...</div>
+          <div id="dy-sync-login-cta" class="hidden" style="margin-top:8px;">
+            <button type="button" class="btn btn-pink btn-xs" onclick="openDouyinLogin()">📱 立即打开抖音扫码登录</button>
+          </div>
         </div>
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-top:4px;">
           <button id="btn-dy-cache-only" class="btn btn-soft btn-xs" onclick="cacheExistingCovers()" title="不调任何抖音接口，仅将数据库中已有的封面链接并发落盘到本地硬盘">💾 仅缓存已有封面到本地</button>
@@ -1717,17 +1734,41 @@
 
     let dySyncTimer = null;
     function toggleSyncFolderSelect() {
-      const mode = document.querySelector('input[name="dy-sync-mode"]:checked')?.value || 'likes';
+      const mode = document.querySelector('input[name="dy-sync-mode"]:checked')?.value || 'backfill_all';
       const wrap = $('dy-sync-folder-wrap');
       wrap.classList.toggle('hidden', mode !== 'collects');
       if (mode === 'collects' && !$('dy-sync-folder-sel').options.length) {
         loadDouyinFoldersForSync();
       }
     }
-    function openDouyinSyncModal() {
+    async function openDouyinSyncModal(autoStart = false) {
+      const loginCta = $('dy-sync-login-cta');
+      if (loginCta) loginCta.classList.add('hidden');
+      if (autoStart) {
+        const allRadio = document.querySelector('input[name="dy-sync-mode"][value="backfill_all"]');
+        if (allRadio) allRadio.checked = true;
+      }
       openModal('douyin-sync-modal');
       toggleSyncFolderSelect();
-      pollDouyinSync();
+      await pollDouyinSync();
+      if (!autoStart) return;
+      try {
+        const st = await api('/api/douyin/sync-status');
+        if (st && st.running) return;
+      } catch (_) {}
+      try {
+        const ls = await api('/api/douyin/login-status');
+        if (!ls || (!ls.ready && !ls.has_profile && !ls.ext_connected)) {
+          $('dy-sync-progress-box').classList.remove('hidden');
+          $('dy-sync-progress-text').textContent = '⚠️ 还未登录抖音，无法批量补全封面。请先点下方按钮扫码登录，登录完成后再点「开始同步并落盘」。';
+          if (loginCta) loginCta.classList.remove('hidden');
+          return;
+        }
+      } catch (_) {}
+      startDouyinSync();
+    }
+    function quickStartBackfillAll() {
+      return openDouyinSyncModal(true);
     }
     async function loadDouyinFoldersForSync() {
       const sel = $('dy-sync-folder-sel');
@@ -1761,6 +1802,8 @@
         return;
       }
       dySyncPollCount = 0;
+      const loginCta = $('dy-sync-login-cta');
+      if (loginCta) loginCta.classList.add('hidden');
       $('dy-sync-progress-box').classList.remove('hidden');
       $('dy-sync-progress-text').textContent = '正在启动本地批量补全并缓存封面到硬盘...';
       try {
@@ -1774,11 +1817,17 @@
         $('btn-dy-sync-stop').classList.remove('hidden');
         pollDouyinSync();
       } catch (e) {
+        $('dy-sync-progress-text').textContent = `⚠️ ${e.message}`;
+        if (loginCta && /登录|风控|无响应/.test(String(e.message || ''))) {
+          loginCta.classList.remove('hidden');
+        }
         toast(e.message, 'err');
       }
     }
     async function cacheExistingCovers() {
       dySyncPollCount = 0;
+      const loginCta = $('dy-sync-login-cta');
+      if (loginCta) loginCta.classList.add('hidden');
       $('dy-sync-progress-box').classList.remove('hidden');
       $('dy-sync-progress-text').textContent = '正在从静态图片 CDN 并发落盘已有封面（0 抖音接口调用）...';
       try {
@@ -1801,9 +1850,11 @@
         const st = await api('/api/douyin/sync-status');
         const box = $('dy-sync-progress-box');
         const txt = $('dy-sync-progress-text');
+        const loginCta = $('dy-sync-login-cta');
         const totalCached = st.cover_cache_count || 0;
         if (st.running) {
           box.classList.remove('hidden');
+          if (loginCta) loginCta.classList.add('hidden');
           $('btn-dy-sync-start').classList.add('hidden');
           if ($('btn-dy-cache-only')) $('btn-dy-cache-only').disabled = true;
           $('btn-dy-sync-stop').classList.remove('hidden');
@@ -1825,8 +1876,12 @@
           if (st.error) {
             box.classList.remove('hidden');
             txt.textContent = `⚠️ ${st.error}（已处理 ${st.fetched || 0} 条 · 已落盘 ${st.covers_cached || 0} 张）`;
+            if (loginCta && /登录|风控|无响应|限流/.test(String(st.error || ''))) {
+              loginCta.classList.remove('hidden');
+            }
           } else if (st.done) {
             box.classList.remove('hidden');
+            if (loginCta) loginCta.classList.add('hidden');
             txt.textContent = `✅ 完成！扫描 ${st.fetched || 0} 条 · 新增 ${st.added || 0} · 更新 ${st.updated || 0} · 新落盘 ${st.covers_cached || 0} 张（本地共 ${totalCached} 张，秒开就绪！）`;
             loadTriageItems();
           }
@@ -2144,6 +2199,7 @@
         if (it.cleanup_status === 'done') statusBadges += `<span class="mini-badge clean">🧹 抖音已清理</span>`;
         else if (it.cleanup_status === 'queued') statusBadges += `<span class="mini-badge">🧹 待清理</span>`;
 
+        const hasVisual = (localFrames.length >= 2) || Boolean(coverSrc);
         const labels3 = localFrames.length === 3 ? ['开头', '中间', '结尾'] : (localFrames.length === 2 ? ['开头', '结尾'] : []);
         let mediaHtml = '';
         if (localFrames.length >= 2) {
@@ -2152,18 +2208,18 @@
           </div>`;
         } else if (coverSrc) {
           const fallbackAttr = (it.local_cover && proxyCover)
-            ? `data-fb="${esc(proxyCover)}" onerror="if(this.dataset.fb){const u=this.dataset.fb;this.dataset.fb='';this.src=u;}else{this.style.display='none';this.nextElementSibling.style.display='flex';}"`
-            : `onerror="this.style.display='none';this.nextElementSibling.style.display='flex';"`;
-          mediaHtml = `<img loading="lazy" decoding="async" src="${esc(coverSrc)}" alt="" ${fallbackAttr} /><div class="cover-fallback" style="display:none;">🎬 点此直接播放预览<br/>${esc(it.author || '')}</div>`;
+            ? `data-fb="${esc(proxyCover)}" onerror="if(this.dataset.fb){const u=this.dataset.fb;this.dataset.fb='';this.src=u;}else{this.style.display='none';this.nextElementSibling.style.display='flex';const w=this.closest('.cover-wrap');if(w)w.classList.add('no-cover');}"`
+            : `onerror="this.style.display='none';this.nextElementSibling.style.display='flex';const w=this.closest('.cover-wrap');if(w)w.classList.add('no-cover');"`;
+          mediaHtml = `<img loading="lazy" decoding="async" src="${esc(coverSrc)}" alt="" ${fallbackAttr} /><div class="cover-fallback" style="display:none;gap:8px;"><div>待补全封面 · 点标题/空白处预览</div><button type="button" class="btn btn-pink btn-xs" onclick="event.stopPropagation(); quickStartBackfillAll()" style="padding:5px 12px;">⚡ 一键批量补全封面</button></div>`;
         } else {
-          mediaHtml = `<div class="cover-fallback" style="flex-direction:column;gap:8px;">
-            <div>🎬 点此直接预览 · 待补全封面</div>
-            <button type="button" class="btn btn-pink btn-xs" onclick="event.stopPropagation(); openDouyinSyncModal()" style="padding:4px 10px;">⚡ 一键批量补全封面</button>
+          mediaHtml = `<div class="cover-fallback" style="gap:8px;">
+            <div>待补全封面 · 点标题或空白处预览</div>
+            <button type="button" class="btn btn-pink btn-xs" onclick="event.stopPropagation(); quickStartBackfillAll()" style="padding:5px 12px;">⚡ 一键批量补全封面</button>
           </div>`;
         }
 
         return `
-          <div class="v-card ${decCls} ${focusedCls}" data-idx="${idx}" data-id="${it.id}" data-cached="${(coverSrc || localFrames.length) ? '1' : '0'}">
+          <div class="v-card ${decCls} ${focusedCls}" data-idx="${idx}" data-id="${it.id}" data-cached="${hasVisual ? '1' : '0'}">
             <div class="v-actions">
               <select class="card-cat-sel" data-id="${it.id}" data-cur="${esc(it.category || '')}" onchange="assignSingleCategory(${it.id}, this.value)">
                 ${catOptsBase}
@@ -2171,13 +2227,13 @@
               <button class="btn btn-success" onclick="quickMarkSingle(${it.id}, 'keep')">有用</button>
               <button class="btn btn-danger" onclick="quickMarkSingle(${it.id}, 'delete')">没用</button>
             </div>
-            <div class="cover-wrap" onclick="focusAndPreview(${idx}, ${it.id})">
+            <div class="cover-wrap${hasVisual ? '' : ' no-cover'}" onclick="focusAndPreview(${idx}, ${it.id})">
               <input class="card-check" type="checkbox" ${checked} onclick="event.stopPropagation(); toggleSelectId(${it.id}, this.checked)" />
               ${mediaHtml}
               <span class="status-ribbon ${esc(it.decision)}">${esc(decLabel)}</span>
               <span class="dur-badge">${esc(durStr)}</span>
-              ${localFrames.length >= 2 ? '' : `<button type="button" class="mini-badge" style="position:absolute;left:8px;bottom:8px;z-index:3;border:0;cursor:pointer;background:rgba(15,23,42,0.72);color:#fff;padding:3px 7px;" onclick="event.stopPropagation(); loadSingleCardThumbs(${it.id}, this.closest('.v-card'), this)" title="按需读取开头/中间/结尾3帧预览">🎞 3帧</button>`}
-              <div class="play-hover"><div class="play-circle">▶</div></div>
+              ${localFrames.length >= 2 ? '' : `<button type="button" class="mini-badge" style="position:absolute;left:8px;bottom:8px;z-index:4;border:0;cursor:pointer;background:rgba(15,23,42,0.72);color:#fff;padding:3px 7px;" onclick="event.stopPropagation(); loadSingleCardThumbs(${it.id}, this.closest('.v-card'), this)" title="按需读取开头/中间/结尾3帧预览">🎞 3帧</button>`}
+              ${hasVisual ? `<div class="play-hover"><div class="play-circle">▶</div></div>` : ''}
             </div>
             <div class="v-body">
               <div class="v-title" title="${esc(it.title)}" onclick="focusAndPreview(${idx}, ${it.id})">${esc(it.title || '（无标题作品）')}</div>
@@ -2579,7 +2635,17 @@
           $('pv-media-box').innerHTML = `<video class="preview-player" controls autoplay playsinline src="${esc(res.stream_url)}"></video>`;
         }
       } catch (e) {
-        $('pv-media-box').innerHTML = `<div style="padding:24px;text-align:center;color:#e11d48;font-weight:700;">${esc(e.message)}<div style="margin-top:12px;"><button class="btn btn-soft btn-sm" onclick="openPreviewModal(${itemId})">🔄 重试读取</button></div><div style="margin-top:8px;font-size:12px;color:var(--muted);">提示：若确认为已删除/私密作品，可直接点击下方「🗑 没用去清理」</div></div>`;
+        const msg = String((e && e.message) || '暂无法读取预览');
+        const needsLogin = /登录|风控|限流|无响应|超时|Cookie|code=8/i.test(msg);
+        $('pv-media-box').innerHTML = `<div style="padding:24px;text-align:center;">
+          <div style="color:#e11d48;font-weight:700;margin-bottom:8px;">${esc(msg)}</div>
+          <div style="font-size:12px;color:var(--muted);margin-bottom:14px;">${needsLogin ? '提示：当前可能未登录抖音或会话过期。建议先打开抖音登录，或一键全量补全封面与播放信息后再预览。' : '提示：可先尝试一键补全封面与播放信息；若确认为已删除/私密作品，可直接点击下方「🗑 没用去清理」。'}</div>
+          <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+            <button type="button" class="btn btn-soft btn-sm" onclick="openPreviewModal(${itemId})">🔄 重试读取</button>
+            <button type="button" class="btn btn-pink btn-sm" onclick="closePreviewModal(); quickStartBackfillAll()">⚡ 一键补全封面</button>
+            <button type="button" class="btn btn-soft btn-sm" onclick="closePreviewModal(); openDouyinLogin()">📱 打开抖音登录</button>
+          </div>
+        </div>`;
       }
     }
 

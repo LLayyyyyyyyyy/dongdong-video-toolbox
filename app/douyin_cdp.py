@@ -342,7 +342,10 @@ const __ddBaseParams = () => ({
 });
 const __ddBuildUrl = (path, overrides = {}, kind = "") => {
   const tpl = kind && window.__ddTemplates ? window.__ddTemplates[kind] : null;
-  const base = tpl ? (tpl.origin + tpl.pathname) : (location.origin + path);
+  const rawOrigin = (tpl && tpl.origin && tpl.origin !== "null")
+    ? tpl.origin
+    : ((location.origin && location.origin !== "null") ? location.origin : "https://www.douyin.com");
+  const base = tpl ? (rawOrigin + tpl.pathname) : (rawOrigin + path);
   const p = new URLSearchParams({ ...__ddBaseParams(), ...(tpl ? tpl.params : {}) });
   p.delete("a_bogus");
   p.delete("X-Bogus");
