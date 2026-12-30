@@ -177,6 +177,8 @@ class DouyinCDPManager:
         self._last_check_ts: float = 0.0
         self._watcher_started: bool = False
         self._msg_id: int = 0
+        self._auto_hide_on_login: bool = False
+        self._visible_opened_at: float = 0.0
 
     def has_saved_profile(self) -> bool:
         try:
@@ -387,12 +389,14 @@ class DouyinCDPManager:
                     self._last_check_ts = time.time()
                     if chk.get("logged_in") and not chk.get("risk"):
                         was_visible = (self._mode == "visible")
+                        should_hide = was_visible and self._auto_hide_on_login and (time.time() - self._visible_opened_at) >= 6.0
                         self._logged_in = True
                         self._verify_needed = False
                         self._verify_reason = ""
                         self._last_error = ""
-                        # Auto-hide to silent headless background once user finishes login/verification
-                        if was_visible:
+                        # Only auto-hide to headless background after a fresh login or verification finishes
+                        if should_hide:
+                            self._auto_hide_on_login = False
                             threading.Thread(target=self._switch_to_headless_safe, daemon=True).start()
                     elif chk.get("risk"):
                         self._verify_needed = True
@@ -401,18 +405,25 @@ class DouyinCDPManager:
                 pass
 
     def _switch_to_headless_safe(self) -> None:
-        time.sleep(1.2)
+        time.sleep(1.5)
         with self._lock:
             if self._mode != "visible" or not self._logged_in or self._verify_needed:
                 return
             self._launch_locked(headless=True, url=DOUYIN_HOME_URL)
 
-    def start_visible_login(self, url: str = DOUYIN_HOME_URL) -> Dict[str, Any]:
+    def start_visible_login(self, url: str = DOUYIN_HOME_URL, auto_hide: Optional[bool] = None) -> Dict[str, Any]:
         with self._lock:
+            if auto_hide is None:
+                # If user manually opens Douyin while already logged in, keep the window open so they can inspect it
+                auto_hide = bool((not self._logged_in) or self._verify_needed)
+            self._auto_hide_on_login = bool(auto_hide)
+            self._visible_opened_at = time.time()
+            if self._mode == "visible" and self._is_proc_alive():
+                return {"ok": True, "mode": "cdp_visible", "port": self._port, "url": url, "already_open": True}
             ok = self._launch_locked(headless=False, url=url)
             if not ok:
                 return {"ok": False, "error": self._last_error}
-            return {"ok": True, "mode": "cdp_visible", "port": self._port, "url": url}
+            return {"ok": True, "mode": "cdp_visible", "port": self._port, "url": url, "auto_hide": self._auto_hide_on_login}
 
     def ensure_background_ready(self) -> bool:
         with self._lock:
@@ -441,6 +452,8 @@ class DouyinCDPManager:
         with self._lock:
             self._verify_needed = True
             self._verify_reason = reason
+            self._auto_hide_on_login = True
+            self._visible_opened_at = time.time()
             if self._mode == "visible" and self._is_proc_alive():
                 return {"ok": True, "mode": "cdp_visible", "reason": reason}
             ok = self._launch_locked(headless=False, url=DOUYIN_HOME_URL)
