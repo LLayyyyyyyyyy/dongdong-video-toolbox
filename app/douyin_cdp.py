@@ -81,13 +81,24 @@ def _pick_urls(obj: Any) -> List[str]:
     return pref + other
 
 
+def _to_int(v: Any, default: int = 0) -> int:
+    try:
+        if v is None or v == "":
+            return default
+        return int(float(v))
+    except Exception:
+        return default
+
+
 def _normalize_aweme_item(aw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if not isinstance(aw, dict):
         return None
-    vid = str(aw.get("aweme_id") or "").strip()
+    vid = str(aw.get("aweme_id") or aw.get("id") or "").strip()
     if not vid:
         return None
     author_obj = aw.get("author") or {}
+    if not isinstance(author_obj, dict):
+        author_obj = {}
     author = str(author_obj.get("nickname") or "").strip()
     if not author:
         author = "未知作者"
@@ -99,8 +110,8 @@ def _normalize_aweme_item(aw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         or ""
     ).strip()
     desc = str(aw.get("desc") or "").strip()
-    aw_type = int(aw.get("aweme_type") or 0)
-    images = aw.get("images") or (aw.get("image_post_info") or {}).get("images") or []
+    aw_type = _to_int(aw.get("aweme_type"))
+    images = aw.get("images") or ((aw.get("image_post_info") or {}).get("images") if isinstance(aw.get("image_post_info"), dict) else []) or []
     is_note = bool(images) or aw_type in (68, 150)
 
     image_urls: List[str] = []
@@ -119,6 +130,8 @@ def _normalize_aweme_item(aw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                 image_url_groups.append(dedup[:4])
 
     video = aw.get("video") or {}
+    if not isinstance(video, dict):
+        video = {}
     cover_urls: List[str] = []
     for k in ("cover", "origin_cover", "dynamic_cover"):
         for u in _pick_urls(video.get(k)):
@@ -140,7 +153,7 @@ def _normalize_aweme_item(aw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                 continue
             pa = br.get("play_addr") or {}
             ulist = pa.get("url_list") or []
-            h = int(pa.get("height") or 720)
+            h = _to_int(pa.get("height"), 720)
             if ulist and isinstance(ulist[0], str) and ulist[0].startswith(("http://", "https://")) and h not in seen_heights:
                 seen_heights.add(h)
                 candidates.append({
@@ -154,21 +167,21 @@ def _normalize_aweme_item(aw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                 if u and isinstance(u, str) and u.startswith(("http://", "https://")):
                     candidates.append({
                         "format_id": "dy_best",
-                        "height": int(video.get("height") or 720),
+                        "height": _to_int(video.get("height"), 720),
                         "url": u.replace("playwm", "play"),
                     })
                     break
-        candidates.sort(key=lambda c: int(c.get("height") or 0), reverse=True)
+        candidates.sort(key=lambda c: _to_int(c.get("height")), reverse=True)
 
     music = aw.get("music") or {}
-    audio_list = _pick_urls(music.get("play_url"))
+    audio_list = _pick_urls(music.get("play_url")) if isinstance(music, dict) else []
     audio_url = audio_list[0] if audio_list else ""
 
-    dur_ms = int(video.get("duration") or aw.get("duration") or 0)
+    dur_ms = _to_int(video.get("duration") or aw.get("duration"))
     duration = int(round(dur_ms / 1000)) if dur_ms >= 1000 else int(dur_ms)
     stats = aw.get("statistics") or {}
-    digg_count = int(stats.get("digg_count") or 0)
-    create_time = int(aw.get("create_time") or 0)
+    digg_count = _to_int(stats.get("digg_count")) if isinstance(stats, dict) else 0
+    create_time = _to_int(aw.get("create_time"))
 
     url = f"https://www.douyin.com/note/{vid}" if is_note else f"https://www.douyin.com/video/{vid}"
     return {
@@ -219,6 +232,54 @@ _DOUYIN_HARVEST_JS = r"""
     lastCode: 0,
     lastKind: "",
     lastUrl: "",
+    lastKeys: "",
+  };
+
+  const slimUrlObj = (obj) => {
+    if (!obj || typeof obj !== "object") return null;
+    if (Array.isArray(obj.url_list) && obj.url_list.length) return { url_list: obj.url_list.slice(0, 6) };
+    return null;
+  };
+  const slimAweme = (raw) => {
+    if (!raw || typeof raw !== "object") return null;
+    const aw = raw.aweme_info && typeof raw.aweme_info === "object" ? raw.aweme_info : raw;
+    if (!aw.aweme_id && !aw.id) return null;
+    const v = aw.video && typeof aw.video === "object" ? aw.video : null;
+    const a = aw.author && typeof aw.author === "object" ? aw.author : null;
+    const imgs = Array.isArray(aw.images) ? aw.images : (aw.image_post_info && Array.isArray(aw.image_post_info.images) ? aw.image_post_info.images : []);
+    return {
+      aweme_id: String(aw.aweme_id || aw.id || ""),
+      aweme_type: aw.aweme_type || 0,
+      desc: String(aw.desc || "").slice(0, 260),
+      create_time: aw.create_time || 0,
+      duration: aw.duration || 0,
+      author: a ? {
+        nickname: String(a.nickname || ""),
+        unique_id: String(a.unique_id || ""),
+        short_id: String(a.short_id || ""),
+        uid: String(a.uid || ""),
+        sec_uid: String(a.sec_uid || "").slice(0, 20),
+      } : {},
+      statistics: aw.statistics ? { digg_count: aw.statistics.digg_count || 0 } : {},
+      images: imgs.slice(0, 12).map((im) => ({
+        url_list: Array.isArray(im && im.url_list) ? im.url_list.slice(0, 4) : [],
+        display_image: slimUrlObj(im && im.display_image),
+      })),
+      video: v ? {
+        duration: v.duration || 0,
+        height: v.height || 0,
+        cover: slimUrlObj(v.cover),
+        origin_cover: slimUrlObj(v.origin_cover),
+        dynamic_cover: slimUrlObj(v.dynamic_cover),
+        play_addr: slimUrlObj(v.play_addr),
+        bit_rate: Array.isArray(v.bit_rate) ? v.bit_rate.slice(0, 4).map((b) => ({
+          is_bytevc2: !!(b && b.is_bytevc2),
+          gear_name: String((b && b.gear_name) || ""),
+          play_addr: b && b.play_addr ? { height: b.play_addr.height || 0, url_list: Array.isArray(b.play_addr.url_list) ? b.play_addr.url_list.slice(0, 2) : [] } : null,
+        })) : [],
+      } : {},
+      music: aw.music && aw.music.play_url ? { play_url: slimUrlObj(aw.music.play_url) } : {},
+    };
   };
 
   const parseBig = (raw) => {
@@ -287,14 +348,18 @@ _DOUYIN_HARVEST_JS = r"""
     }
     if (kind === "favorite" || kind === "collects") {
       window.__ddCaptureMeta.lastCode = Number(j.status_code ?? 0);
+      window.__ddCaptureMeta.lastKeys = Object.keys(j).slice(0, 12).join(",");
       if (typeof j.has_more !== "undefined") {
         window.__ddCaptureMeta.hasMore = (j.has_more === 1 || j.has_more === true);
       }
-      const list = j.aweme_list || j.collects_video_list || j.aweme_infos || j.list || [];
+      const list = j.aweme_list || j.collects_video_list || j.aweme_infos || j.list || (j.data && (j.data.aweme_list || j.data.list)) || [];
       if (Array.isArray(list) && list.length) {
-        window.__ddCaptureMeta.lastCount = list.length;
-        window.__ddCaptured.push({ kind, list, ts: Date.now(), has_more: window.__ddCaptureMeta.hasMore });
-        if (window.__ddCaptured.length > 80) window.__ddCaptured.shift();
+        const slimmed = list.map(slimAweme).filter(Boolean);
+        window.__ddCaptureMeta.lastCount = slimmed.length;
+        if (slimmed.length) {
+          window.__ddCaptured.push({ kind, list: slimmed, ts: Date.now(), has_more: window.__ddCaptureMeta.hasMore });
+          if (window.__ddCaptured.length > 80) window.__ddCaptured.shift();
+        }
       }
     }
   };
@@ -802,15 +867,15 @@ class DouyinCDPManager:
     def reset_capture_buffer(self) -> None:
         try:
             self.eval_js(
-                "window.__ddCaptured = []; window.__ddCaptureMeta = { hasMore: true, lastTs: 0, lastCount: 0, lastStatus: 0, lastBytes: 0, lastCode: 0, lastKind: '', lastUrl: '' }; true;",
+                "window.__ddCaptured = []; window.__ddCaptureMeta = { hasMore: true, lastTs: 0, lastCount: 0, lastStatus: 0, lastBytes: 0, lastCode: 0, lastKind: '', lastUrl: '', lastKeys: '' }; true;",
                 timeout=6.0,
             )
         except Exception:
             pass
 
     def drain_captured_with_meta(self, target_kind: str = "") -> Dict[str, Any]:
-        """Drain passively captured list responses along with has_more and HTTP/byte diagnostics."""
-        empty = {"items": [], "has_more": True, "last_ts": 0, "last_status": 0, "last_bytes": 0, "last_code": 0, "last_kind": "", "last_url": "", "page_url": ""}
+        """Drain passively captured list responses along with has_more and HTTP/byte/key diagnostics."""
+        empty = {"items": [], "has_more": True, "last_ts": 0, "last_status": 0, "last_bytes": 0, "last_code": 0, "last_count": 0, "last_keys": "", "last_kind": "", "last_url": "", "page_url": ""}
         try:
             raw = self.eval_js(
                 """(() => {
@@ -831,17 +896,29 @@ class DouyinCDPManager:
                 if target_kind and ekind and ekind != target_kind:
                     continue
                 for aw in (entry.get("list") or []):
-                    norm = _normalize_aweme_item(aw)
+                    try:
+                        norm = _normalize_aweme_item(aw)
+                    except Exception:
+                        norm = None
                     if norm and norm["video_id"] not in seen:
                         seen.add(norm["video_id"])
                         out.append(norm)
+            st_http = _to_int(meta.get("lastStatus"))
+            st_code = _to_int(meta.get("lastCode"))
+            if out or (st_http == 200 and st_code == 0 and _to_int(meta.get("lastBytes")) > 1000):
+                with self._lock:
+                    if self._verify_needed:
+                        self._verify_needed = False
+                        self._verify_reason = ""
             return {
                 "items": out,
                 "has_more": bool(meta.get("hasMore", True)),
-                "last_ts": int(meta.get("lastTs") or 0),
-                "last_status": int(meta.get("lastStatus") or 0),
-                "last_bytes": int(meta.get("lastBytes") or 0),
-                "last_code": int(meta.get("lastCode") or 0),
+                "last_ts": _to_int(meta.get("lastTs")),
+                "last_status": st_http,
+                "last_bytes": _to_int(meta.get("lastBytes")),
+                "last_code": st_code,
+                "last_count": _to_int(meta.get("lastCount")),
+                "last_keys": str(meta.get("lastKeys") or ""),
                 "last_kind": str(meta.get("lastKind") or ""),
                 "last_url": str(meta.get("lastUrl") or ""),
                 "page_url": str(raw.get("page_url") or ""),
@@ -849,6 +926,64 @@ class DouyinCDPManager:
         except Exception as e:
             self._log_diag(f"drain_captured_with_meta err={e}")
             return empty
+
+    def scrape_dom_cards(self) -> List[Dict[str, Any]]:
+        """Fallback: read video_id, cover_url, and title directly from rendered Douyin profile cards."""
+        try:
+            raw = self.eval_js(
+                r"""(() => {
+                  const seen = new Set();
+                  const out = [];
+                  const links = document.querySelectorAll('a[href*="/video/"], a[href*="/note/"]');
+                  for (const a of links) {
+                    const href = String(a.getAttribute('href') || '');
+                    const m = href.match(/\/(video|note)\/(\d{15,22})/);
+                    if (!m) continue;
+                    const kind = m[1];
+                    const vid = m[2];
+                    if (seen.has(vid)) continue;
+                    seen.add(vid);
+                    const img = a.querySelector('img') || (a.parentElement && a.parentElement.querySelector('img'));
+                    const cover = img ? String(img.currentSrc || img.src || img.getAttribute('data-src') || '') : '';
+                    if (!cover || !cover.startsWith('http')) continue;
+                    const title = String(a.getAttribute('title') || (img && img.getAttribute('alt')) || a.textContent || '').trim().slice(0, 200);
+                    out.push({ video_id: vid, kind, cover_url: cover, cover_urls: [cover], title });
+                  }
+                  return out;
+                })()""",
+                timeout=8.0,
+            )
+            if not isinstance(raw, list):
+                return []
+            items: List[Dict[str, Any]] = []
+            for r in raw:
+                vid = str(r.get("video_id") or "").strip()
+                cov = str(r.get("cover_url") or "").strip()
+                if not vid or not cov:
+                    continue
+                is_note = (r.get("kind") == "note")
+                items.append({
+                    "video_id": vid,
+                    "aweme_type": 68 if is_note else 4,
+                    "kind": "note" if is_note else "video",
+                    "url": f"https://www.douyin.com/{'note' if is_note else 'video'}/{vid}",
+                    "title": str(r.get("title") or f"抖音作品 {vid}"),
+                    "author": "",
+                    "author_id": "",
+                    "cover_url": cov,
+                    "cover_urls": [cov],
+                    "video_candidates": [],
+                    "image_urls": [cov] if is_note else [],
+                    "image_url_groups": [[cov]] if is_note else [],
+                    "audio_url": "",
+                    "duration": 0,
+                    "digg_count": 0,
+                    "create_time": 0,
+                })
+            return items
+        except Exception as e:
+            self._log_diag(f"scrape_dom_cards err={e}")
+            return []
 
     def scroll_page_step(self) -> None:
         """Scroll window and any scrollable Douyin container to trigger legitimate signed pagination."""

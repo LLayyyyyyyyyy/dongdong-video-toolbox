@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "东东视频下载工具箱",
-  "version": "2.7.3",
+  "version": "2.7.4",
   "description": "在抖音、TikTok、B站、YouTube及任意网页播放器右上角显示最高画质一键下载按钮（类似夸克），一键将抖音万条喜欢与收藏同步至本地整理台分类下载并安全自动清理。",
   "icons": {
     "16": "icons/icon16.png",

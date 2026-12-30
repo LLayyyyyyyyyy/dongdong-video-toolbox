@@ -2476,7 +2476,7 @@ def health() -> Dict[str, Any]:
     return {
         "ok": True,
         "app_name": "东东视频下载工具箱",
-        "version": "2.7.3",
+        "version": "2.7.4",
         "ffmpeg": bool(get_ffmpeg_path()),
         "deno": bool(get_deno_path()),
         "auto_proxy": get_auto_proxy(),
@@ -2778,6 +2778,8 @@ def _sync_single_source(mode: str, collects_id: str, folder_name: str, max_items
         pack = douyin_cdp.drain_captured_with_meta(target_kind)
         last_meta = pack
         raw_items = pack.get("items") or []
+        if not raw_items and idle_rounds >= 2:
+            raw_items = douyin_cdp.scrape_dom_cards()
         fresh = [it for it in raw_items if it.get("video_id") and it["video_id"] not in seen_ids]
         for it in fresh:
             seen_ids.add(it["video_id"])
@@ -2807,16 +2809,18 @@ def _sync_single_source(mode: str, collects_id: str, folder_name: str, max_items
             st_http = int(last_meta.get("last_status") or 0)
             b_len = int(last_meta.get("last_bytes") or 0)
             st_code = int(last_meta.get("last_code") or 0)
+            l_cnt = int(last_meta.get("last_count") or 0)
+            l_keys = str(last_meta.get("last_keys") or "")
             p_url = str(last_meta.get("page_url") or "")
             douyin_cdp._log_diag(
-                f"sync_page_scroll empty folder={folder_name} http={st_http} bytes={b_len} code={st_code} page={p_url}"
+                f"sync_page_scroll empty folder={folder_name} http={st_http} bytes={b_len} code={st_code} cnt={l_cnt} keys={l_keys} page={p_url}"
             )
             if st_http in (403, 429) or st_code in (8, 2154, 10000, 3002060, 2096):
                 err = f"抖音需要登录或安全验证 (HTTP {st_http} / code={st_code})"
                 douyin_sync_state["error"] = err
                 threading.Thread(target=lambda r=err: douyin_cdp.show_for_verification(r), daemon=True).start()
             elif st_http > 0:
-                douyin_sync_state["error"] = f"未读到「{folder_name}」列表（HTTP {st_http} / {b_len}B / code={st_code}），请在抖音窗口确认是否已登录或需滑块验证"
+                douyin_sync_state["error"] = f"未读到「{folder_name}」列表（HTTP {st_http} / {b_len}B / code={st_code} / cnt={l_cnt} / keys={l_keys}）"
             else:
                 douyin_sync_state["error"] = f"未拦截到「{folder_name}」列表请求（当前页：{p_url[:60]}），请确认抖音窗口已登录"
             return False
