@@ -15,6 +15,16 @@ try:
 except Exception:  # pragma: no cover
     ws_connect = None  # type: ignore[assignment]
 
+_LOCAL_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def _open_ws(ws_url: str, open_timeout: float = 4.0, close_timeout: float = 2.0, max_size: int = 16 * 1024 * 1024):
+    """Connect to local CDP WebSocket while explicitly bypassing any system/env HTTP proxy."""
+    try:
+        return ws_connect(ws_url, open_timeout=open_timeout, close_timeout=close_timeout, max_size=max_size, proxy=None)
+    except TypeError:
+        return ws_connect(ws_url, open_timeout=open_timeout, close_timeout=close_timeout, max_size=max_size)
+
 
 DOUYIN_HOME_URL = "https://www.douyin.com/user/self?from_tab_name=main&showTab=like"
 DOUYIN_ORIGIN = "https://www.douyin.com"
@@ -669,6 +679,7 @@ class DouyinCDPManager:
             "--disable-background-timer-throttling",
             "--disable-renderer-backgrounding",
             "--disable-features=TranslateUI",
+            "--proxy-bypass-list=<-loopback>",
         ]
         if headless:
             args += [
@@ -743,7 +754,7 @@ class DouyinCDPManager:
         if not port:
             return ""
         try:
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=1.5) as resp:
+            with _LOCAL_OPENER.open(f"http://127.0.0.1:{port}/json/list", timeout=1.5) as resp:
                 targets = json.loads(resp.read().decode("utf-8", errors="replace"))
             if not isinstance(targets, list):
                 return ""
@@ -762,7 +773,7 @@ class DouyinCDPManager:
         if ws_connect is None or not ws_url:
             return
         try:
-            with ws_connect(ws_url, open_timeout=3.0, close_timeout=1.5, max_size=4 * 1024 * 1024) as ws:
+            with _open_ws(ws_url, open_timeout=3.0, close_timeout=1.5, max_size=4 * 1024 * 1024) as ws:
                 for method, params in (
                     ("Page.enable", {}),
                     ("Page.addScriptToEvaluateOnNewDocument", {"source": _DOUYIN_HARVEST_JS}),
@@ -798,7 +809,7 @@ class DouyinCDPManager:
         with self._cdp_lock:
             self._msg_id += 1
             req_id = self._msg_id
-            with ws_connect(ws_url, open_timeout=4.0, close_timeout=2.0, max_size=32 * 1024 * 1024) as ws:
+            with _open_ws(ws_url, open_timeout=4.0, close_timeout=2.0, max_size=32 * 1024 * 1024) as ws:
                 ws.send(json.dumps({
                     "id": req_id,
                     "method": "Runtime.evaluate",
@@ -839,7 +850,7 @@ class DouyinCDPManager:
             return False
         try:
             with self._cdp_lock:
-                with ws_connect(ws_url, open_timeout=4.0, close_timeout=2.0, max_size=16 * 1024 * 1024) as ws:
+                with _open_ws(ws_url, open_timeout=4.0, close_timeout=2.0, max_size=16 * 1024 * 1024) as ws:
                     def _send_and_wait(method: str, params: Optional[Dict[str, Any]] = None, wait_s: float = 3.0) -> None:
                         self._msg_id += 1
                         rid = self._msg_id
