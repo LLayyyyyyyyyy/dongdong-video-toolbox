@@ -122,6 +122,11 @@ def request_live_douyin_detail(video_id: str, timeout: float = 15.0) -> Optional
     """Fetch fresh Douyin detail via local extension-free CDP first, falling back to browser extension bridge."""
     if not video_id:
         return None
+    if not douyin_cdp.is_ready() and douyin_cdp.has_saved_profile() and douyin_cdp.is_available():
+        try:
+            douyin_cdp.ensure_background_ready()
+        except Exception:
+            pass
     if douyin_cdp.is_ready():
         try:
             cdp_res = douyin_cdp.fetch_detail_live(str(video_id), timeout=min(timeout, 12.0))
@@ -131,6 +136,7 @@ def request_live_douyin_detail(video_id: str, timeout: float = 15.0) -> Optional
                 or cdp_res.get("cover_url")
                 or cdp_res.get("deleted")
                 or cdp_res.get("risk")
+                or cdp_res.get("error")
             ):
                 return cdp_res
         except Exception:
@@ -2476,7 +2482,7 @@ def health() -> Dict[str, Any]:
     return {
         "ok": True,
         "app_name": "东东视频下载工具箱",
-        "version": "2.8.2",
+        "version": "2.8.3",
         "ffmpeg": bool(get_ffmpeg_path()),
         "deno": bool(get_deno_path()),
         "auto_proxy": get_auto_proxy(),
@@ -3948,6 +3954,7 @@ app.include_router(
             "pending_detail_requests": pending_detail_requests,
             "fetch_douyin_detail": fetch_douyin_detail,
             "request_live_douyin_detail": request_live_douyin_detail,
+            "get_auto_proxy": get_auto_proxy,
             "start_batch_download_fn": start_batch_download,
             "BatchDownloadRequest": BatchDownloadRequest,
             "BatchItem": BatchItem,

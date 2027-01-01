@@ -716,12 +716,34 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
         return {"status": "cleared", "deleted": deleted}
 
     def _open_cdn_resilient(req: urllib.request.Request, timeout: float = 12.0):
-        try:
-            return urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=timeout)
-        except urllib.error.HTTPError:
-            raise
-        except Exception:
-            return urllib.request.build_opener().open(req, timeout=timeout)
+        # 1) Direct connection first (fastest on domestic networks and immune to stale/dead system proxies)
+        # 2) Auto-detected reachable proxy (Clash/v2rayN/env proxy) for overseas or proxied networks
+        # 3) OS default opener fallback
+        attempts = [lambda: urllib.request.build_opener(urllib.request.ProxyHandler({}))]
+        auto_p_fn = deps.get("get_auto_proxy")
+        auto_p = ""
+        if callable(auto_p_fn):
+            try:
+                auto_p = str(auto_p_fn() or "").strip()
+            except Exception:
+                auto_p = ""
+        if auto_p:
+            attempts.append(lambda p=auto_p: urllib.request.build_opener(urllib.request.ProxyHandler({"http": p, "https": p})))
+        attempts.append(lambda: urllib.request.build_opener())
+
+        last_err: Optional[Exception] = None
+        for idx, make_opener in enumerate(attempts):
+            try:
+                t = min(timeout, 6.0) if idx == 0 and len(attempts) > 1 else timeout
+                return make_opener().open(req, timeout=t)
+            except urllib.error.HTTPError:
+                raise
+            except Exception as e:
+                last_err = e
+                continue
+        if last_err is not None:
+            raise last_err
+        raise RuntimeError("网络连接失败")
 
     @router.get("/api/triage/local-cover/{vid}")
     def serve_local_cover(vid: str) -> FileResponse:
@@ -1157,7 +1179,7 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
             douyin_last = float(deps.get("extension_heartbeat", {}).get("douyin_last_seen", 0.0)) if isinstance(deps.get("extension_heartbeat"), dict) else 0.0
             raise HTTPException(
                 status_code=400,
-                detail="无法获取该作品预览地址（可能是抖音接口限流/需保持 Chrome 抖音网页打开，或原作品已被删除）",
+                detail="暂无法获取该作品预览地址（可能是网络环境波动、抖音风控限流，或原作品已被删除/私密）",
             )
 
         return {
