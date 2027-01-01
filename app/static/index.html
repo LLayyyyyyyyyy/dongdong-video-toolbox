@@ -1026,7 +1026,7 @@
     <div class="splash-card">
       <img class="splash-avatar" src="/static/assets/app_icon.png" alt="东东看板娘" />
       <div class="splash-title">东东视频下载工具箱</div>
-      <div class="splash-ver">v2.7.7 极速离线版</div>
+      <div class="splash-ver">v2.7.8 极速离线版</div>
       <div class="splash-bar"><div class="splash-bar-fill"></div></div>
       <div class="splash-tip">正在唤醒可爱小助手…（点击任意处跳过）</div>
     </div>
@@ -1041,7 +1041,7 @@
       <div class="brand">
         <img class="brand-icon" src="/static/assets/app_icon.png" alt="东东图标" />
         <div>
-          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.7.7 极速离线版</span></h1>
+          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.7.8 极速离线版</span></h1>
         </div>
       </div>
 
@@ -3002,15 +3002,21 @@
     }
     async function pauseCleanup() { await api('/api/cleanup/pause', { method: 'POST' }); loadCleanupStatus(); }
     async function resumeCleanup() {
-      await api('/api/cleanup/resume', { method: 'POST' });
+      const btn = $('btn-resume-cleanup');
+      const oldTxt = btn ? btn.textContent : '▶ 继续';
+      if (btn) { btn.disabled = true; btn.textContent = '⏳ 恢复中...'; }
       try {
+        await api('/api/cleanup/resume', { method: 'POST' });
+        await loadCleanupStatus();
         const wRes = await api('/api/douyin/cleanup-worker-start', { method: 'POST' });
-        if (wRes && wRes.ok) toast('▶ 已继续清理，后台静默窗口已启动', 'ok');
-        else toast((wRes && wRes.error) || '已恢复队列，请确保已「登录抖音」或开着一个抖音网页', 'err');
+        if (wRes && wRes.ok) toast('▶ 已继续清理，后台静默窗口已恢复运行', 'ok');
+        else toast((wRes && wRes.error) || '已恢复队列，正在等待后台自动拉起抖音窗口', 'err');
       } catch (we) {
-        toast(`已恢复队列（${we.message}）`, 'err');
+        toast(`恢复失败：${we.message}`, 'err');
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = oldTxt; }
+        loadCleanupStatus();
       }
-      loadCleanupStatus();
     }
 
     function syncKindPills(kind) {

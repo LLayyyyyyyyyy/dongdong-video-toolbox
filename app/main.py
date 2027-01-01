@@ -105,7 +105,7 @@ douyin_sync_state: Dict[str, Any] = {
     "done": False,
     "error": "",
 }
-_cdp_cleanup_thread_started = False
+_cdp_cleanup_thread: Optional[threading.Thread] = None
 _existing_cover_cache_running = False
 
 
@@ -2476,7 +2476,7 @@ def health() -> Dict[str, Any]:
     return {
         "ok": True,
         "app_name": "东东视频下载工具箱",
-        "version": "2.7.7",
+        "version": "2.7.8",
         "ffmpeg": bool(get_ffmpeg_path()),
         "deno": bool(get_deno_path()),
         "auto_proxy": get_auto_proxy(),
@@ -2526,86 +2526,110 @@ def _find_chromium_binary() -> str:
 
 
 def _ensure_cdp_cleanup_worker() -> None:
-    global _cdp_cleanup_thread_started
-    if _cdp_cleanup_thread_started:
+    global _cdp_cleanup_thread
+    if _cdp_cleanup_thread is not None and _cdp_cleanup_thread.is_alive():
         return
-    _cdp_cleanup_thread_started = True
-    threading.Thread(target=_local_cdp_cleanup_loop, daemon=True).start()
+    t = threading.Thread(target=_local_cdp_cleanup_loop, daemon=True)
+    _cdp_cleanup_thread = t
+    t.start()
 
 
 def _local_cdp_cleanup_loop() -> None:
     import random
+    last_recover_ts = 0.0
+    consec_risk = 0
     while True:
-        time.sleep(2.5)
-        if cleanup_paused_state.get("paused"):
-            continue
-        if not douyin_cdp.is_ready():
-            continue
-        with db_lock, get_conn() as conn:
-            row = conn.execute(
-                """
-                SELECT id, task_id, task_item_id, platform, video_id, aweme_type, url, author, title,
-                       source_list, collects_id, output_path, do_uncollect, do_unlike
-                FROM cleanup_queue
-                WHERE platform = 'douyin' AND status = 'pending'
-                ORDER BY id ASC
-                LIMIT 1
-                """
-            ).fetchone()
-        if not row:
-            continue
-        job = dict(row)
         try:
-            res = douyin_cdp.cleanup_action(
-                video_id=str(job["video_id"]),
-                aweme_type=int(job.get("aweme_type") or 0),
-                do_uncollect=bool(job.get("do_uncollect")),
-                do_unlike=bool(job.get("do_unlike")),
-            )
-        except Exception as e:
-            res = {"ok": False, "paused": False, "error": str(e)}
-
-        if res.get("paused"):
-            reason = str(res.get("error") or "触发抖音验证或登录态异常")
-            report_cleanup_result(
-                int(job["id"]),
-                CleanupReportRequest(
-                    status="paused",
-                    did_uncollect=bool(res.get("didUncollect")),
-                    did_unlike=bool(res.get("didUnlike")),
-                    error=reason,
-                ),
-            )
-            threading.Thread(target=lambda r=reason: douyin_cdp.show_for_verification(r), daemon=True).start()
-        elif res.get("ok"):
-            report_cleanup_result(
-                int(job["id"]),
-                CleanupReportRequest(
-                    status="done",
-                    did_uncollect=bool(res.get("didUncollect")),
-                    did_unlike=bool(res.get("didUnlike")),
-                ),
-            )
-        else:
-            err_msg = str(res.get("error") or "取消操作未成功")
-            if any(k in err_msg for k in ("未找到抖音页面标签", "本地抖音窗口未运行", "本地窗口无响应")):
-                # Transient tab/window error: keep item pending and retry shortly instead of burning through the queue
-                time.sleep(5.0)
+            time.sleep(2.5)
+            if cleanup_paused_state.get("paused"):
+                consec_risk = 0
                 continue
-            report_cleanup_result(
-                int(job["id"]),
-                CleanupReportRequest(
-                    status="failed",
-                    did_uncollect=bool(res.get("didUncollect")),
-                    did_unlike=bool(res.get("didUnlike")),
-                    error=err_msg,
-                ),
-            )
+            with db_lock, get_conn() as conn:
+                row = conn.execute(
+                    """
+                    SELECT id, task_id, task_item_id, platform, video_id, aweme_type, url, author, title,
+                           source_list, collects_id, output_path, do_uncollect, do_unlike
+                    FROM cleanup_queue
+                    WHERE platform = 'douyin' AND status = 'pending'
+                    ORDER BY id ASC
+                    LIMIT 1
+                    """
+                ).fetchone()
+            if not row:
+                consec_risk = 0
+                continue
+            if not douyin_cdp.is_ready():
+                now_ts = time.time()
+                if douyin_cdp.has_saved_profile() and (now_ts - last_recover_ts) >= 15.0:
+                    last_recover_ts = now_ts
+                    douyin_cdp._log_diag("cleanup_loop: CDP not ready with pending items, attempting auto-recovery")
+                    douyin_cdp.ensure_background_ready()
+                continue
+            job = dict(row)
+            try:
+                res = douyin_cdp.cleanup_action(
+                    video_id=str(job["video_id"]),
+                    aweme_type=int(job.get("aweme_type") or 0),
+                    do_uncollect=bool(job.get("do_uncollect")),
+                    do_unlike=bool(job.get("do_unlike")),
+                )
+            except Exception as e:
+                res = {"ok": False, "paused": False, "error": str(e)}
 
-        s = load_settings()
-        d_min = max(1.5, float(s.get("cleanup_delay_min", 3.0) or 3.0))
-        d_max = max(d_min + 0.5, float(s.get("cleanup_delay_max", 5.0) or 5.0))
-        time.sleep(random.uniform(d_min, d_max))
+            if res.get("paused"):
+                consec_risk += 1
+                reason = str(res.get("error") or "触发抖音验证或登录态异常")
+                if consec_risk < 3:
+                    douyin_cdp._log_diag(f"cleanup_loop: transient risk {consec_risk}/3 ({reason}); keeping pending and backing off 6s")
+                    time.sleep(6.0)
+                    continue
+                consec_risk = 0
+                report_cleanup_result(
+                    int(job["id"]),
+                    CleanupReportRequest(
+                        status="paused",
+                        did_uncollect=bool(res.get("didUncollect")),
+                        did_unlike=bool(res.get("didUnlike")),
+                        error=reason,
+                    ),
+                )
+                threading.Thread(target=lambda r=reason: douyin_cdp.show_for_verification(r), daemon=True).start()
+            elif res.get("ok"):
+                consec_risk = 0
+                report_cleanup_result(
+                    int(job["id"]),
+                    CleanupReportRequest(
+                        status="done",
+                        did_uncollect=bool(res.get("didUncollect")),
+                        did_unlike=bool(res.get("didUnlike")),
+                    ),
+                )
+            else:
+                err_msg = str(res.get("error") or "取消操作未成功")
+                if any(k in err_msg for k in ("未找到抖音页面标签", "本地抖音窗口未运行", "本地窗口无响应")):
+                    time.sleep(5.0)
+                    continue
+                consec_risk = 0
+                report_cleanup_result(
+                    int(job["id"]),
+                    CleanupReportRequest(
+                        status="failed",
+                        did_uncollect=bool(res.get("didUncollect")),
+                        did_unlike=bool(res.get("didUnlike")),
+                        error=err_msg,
+                    ),
+                )
+
+            s = load_settings()
+            d_min = max(1.5, float(s.get("cleanup_delay_min", 3.0) or 3.0))
+            d_max = max(d_min + 0.5, float(s.get("cleanup_delay_max", 5.0) or 5.0))
+            time.sleep(random.uniform(d_min, d_max))
+        except Exception as outer_e:
+            try:
+                douyin_cdp._log_diag(f"cleanup_loop outer error (auto-continuing): {outer_e}")
+            except Exception:
+                pass
+            time.sleep(3.0)
 
 
 class DouyinSyncStartRequest(BaseModel):
@@ -3730,6 +3754,7 @@ def resume_cleanup() -> Dict[str, Any]:
         )
         count = cur.rowcount
         conn.commit()
+    _ensure_cdp_cleanup_worker()
     return {"paused": False, "resumed_count": count}
 
 

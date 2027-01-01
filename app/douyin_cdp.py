@@ -633,7 +633,7 @@ class DouyinCDPManager:
         except Exception as e:
             self._log_diag(f"Failed to clean profile orphans: {e}")
 
-    def _launch_locked(self, headless: bool, url: str = DOUYIN_HOME_URL, _retried: bool = False) -> bool:
+    def _launch_locked(self, headless: bool, url: str = DOUYIN_HOME_URL, _retry_count: int = 0) -> bool:
         browser = self.browser_finder()
         if not browser:
             self._last_error = "未检测到 Chrome 或 Edge 浏览器"
@@ -668,7 +668,6 @@ class DouyinCDPManager:
             "--disable-session-crashed-bubble",
             "--disable-background-timer-throttling",
             "--disable-renderer-backgrounding",
-            "--disable-blink-features=AutomationControlled",
             "--disable-features=TranslateUI",
         ]
         if headless:
@@ -715,12 +714,12 @@ class DouyinCDPManager:
                         proc.terminate()
                 except Exception:
                     pass
-                # exit=21 (profile in use) or exit=0 (handed off to an existing non-CDP instance) -> auto-clean ONLY our own profile orphans & retry once!
-                if rc in (0, 21) and not _retried:
-                    self._log_diag(f"Got exit={rc} (profile busy/handoff); auto-cleaning orphaned douyin_profile processes and retrying once")
+                # exit=21 (profile in use), exit=0 (handed off to non-CDP instance), or timeout -> clean ONLY our own profile orphans & retry up to 2 times
+                if rc in (0, 21, None) and _retry_count < 2:
+                    self._log_diag(f"Got exit={rc} (retry {_retry_count + 1}/2); cleaning orphaned douyin_profile processes and retrying")
                     self._kill_profile_orphans()
-                    time.sleep(0.6)
-                    return self._launch_locked(headless=headless, url=url, _retried=True)
+                    time.sleep(0.8)
+                    return self._launch_locked(headless=headless, url=url, _retry_count=_retry_count + 1)
                 self._last_error = f"浏览器调试端口启动超时 (exit={rc}, port={port})"
                 self._log_diag(self._last_error + f" | browser={browser} | profile={self.profile_dir}")
                 return False
@@ -1073,13 +1072,15 @@ class DouyinCDPManager:
 
     def ensure_background_ready(self) -> bool:
         with self._lock:
-            if self._is_proc_alive():
-                return self._logged_in and not self._verify_needed
-            if not self.has_saved_profile() or not self.is_available():
-                return False
-            if not self._launch_locked(headless=True, url=DOUYIN_HOME_URL):
-                return False
-        # Give the headless page a moment to load cookies
+            alive = self._is_proc_alive()
+            if alive and self._logged_in and not self._verify_needed:
+                return True
+            if not alive:
+                if not self.has_saved_profile() or not self.is_available():
+                    return False
+                if not self._launch_locked(headless=True, url=DOUYIN_HOME_URL):
+                    return False
+        # Give the browser a moment to load cookies / re-check login state
         for _ in range(8):
             try:
                 chk = self.check_login_status()
@@ -1114,7 +1115,7 @@ class DouyinCDPManager:
               const ck = String(document.cookie || "");
               const hasCookie = /sessionid_ss=|sessionid=|sid_guard=/.test(ck);
               const txt = String((document.body && document.body.innerText) || "");
-              const hasProfileTxt = /抖音号[：:]\s*\w+/.test(txt) || txt.includes("退出登录");
+              const hasProfileTxt = /抖音号[：:]\\s*\\w+/.test(txt) || txt.includes("退出登录");
               const isSelf = String(location.pathname || "").startsWith("/user/self") && hasProfileTxt;
               return hasCookie || isSelf || hasProfileTxt;
             }})();
