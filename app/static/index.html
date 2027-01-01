@@ -478,7 +478,7 @@
       flex-direction: column;
     }
     .v-card:hover { transform: translateY(-2px); box-shadow: 0 10px 26px rgba(31,41,85,0.12); }
-    .v-card.focused { border-color: #a855f7; box-shadow: 0 0 0 3px rgba(168,85,247,0.22); }
+    .v-card.focused { border-color: #10b981; box-shadow: 0 0 0 3px rgba(16,185,129,0.32), 0 10px 26px rgba(16,185,129,0.16); }
     .v-card.dec-keep { border-color: rgba(22,163,74,0.55); background: rgba(240,253,244,0.94); }
     .v-card.dec-delete { border-color: rgba(225,29,72,0.45); background: rgba(255,241,242,0.92); opacity: 0.9; }
 
@@ -893,7 +893,7 @@
     /* Shared floating category popover for dozens of folders */
     #cat-popover {
       position: fixed;
-      z-index: 120;
+      z-index: 2600;
       display: none;
       min-width: 260px;
       max-width: min(460px, 92vw);
@@ -1267,7 +1267,7 @@
     <div class="splash-card">
       <img class="splash-avatar" src="/static/assets/app_icon.png" alt="东东看板娘" />
       <div class="splash-title">东东视频下载工具箱</div>
-      <div class="splash-ver">v2.8.5 极速交互版</div>
+      <div class="splash-ver">v2.8.6 极速交互版</div>
       <div class="splash-bar"><div class="splash-bar-fill"></div></div>
       <div class="splash-tip">正在唤醒可爱小助手…（点击任意处跳过）</div>
     </div>
@@ -1282,7 +1282,7 @@
       <div class="brand">
         <img class="brand-icon" src="/static/assets/app_icon.png" alt="东东图标" />
         <div>
-          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.8.5 极速交互版</span></h1>
+          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.8.6 极速交互版</span></h1>
         </div>
       </div>
 
@@ -1455,7 +1455,7 @@
 
             <!-- Top Pager + Hotkeys -->
             <div class="pager" style="margin:0;">
-              <span class="hotkey-hint" style="font-size:11px;padding:3px 8px;">⌨️ <b>Space</b> 试看 · <b>A</b> 有用 · <b>D</b> 没用 · <b>1~9</b> 秒进分类 · <b>←/→</b> 切换</span>
+              <span class="hotkey-hint" style="font-size:11px;padding:3px 8px;">⌨️ <b>Space</b> 试看 · <b>A</b> 有用(选分类) · <b>D</b> 没用 · <b>1~9</b> 秒进分类</span>
               <div class="btn-group">
                 <span id="pager-info">共 0 条</span>
                 <button class="btn btn-soft btn-xs" onclick="goToPage(1)">首页</button>
@@ -1856,7 +1856,7 @@
   <!-- Shared floating category picker popover (for dozens of folders) -->
   <div id="cat-popover" onclick="event.stopPropagation()">
     <div class="cat-popover-head">
-      <span>📁 点一下立即归入分类并移出当前待定</span>
+      <span>📁 选分类（按 1~9 / 点一下即归入，再按 A 或 Enter 进默认分类）</span>
       <button type="button" class="btn btn-soft btn-xs" onclick="closeCardCatPopover()" style="padding:2px 7px;">关闭</button>
     </div>
     <div id="cat-popover-grid" class="cat-popover-grid"></div>
@@ -2314,6 +2314,8 @@
       try {
         const data = await api('/api/triage/items?' + qs.toString());
         triageState.items = data.items || [];
+        if (triageState.items.length === 0) triageState.focusedIndex = -1;
+        else if (triageState.focusedIndex < 0 || triageState.focusedIndex >= triageState.items.length) triageState.focusedIndex = 0;
         triageState.total = data.total || 0;
         triageState.page = data.page || 1;
         triageState.stats = data.stats || triageState.stats;
@@ -2498,7 +2500,7 @@
           : '');
 
         return `
-          <div class="v-card ${decCls} ${focusedCls}" data-idx="${idx}" data-id="${it.id}" data-cached="${hasVisual ? '1' : '0'}">
+          <div class="v-card ${decCls} ${focusedCls}" data-idx="${idx}" data-id="${it.id}" data-cached="${hasVisual ? '1' : '0'}" onmouseenter="setFocusedCardById(${it.id})" onclick="setFocusedCardById(${it.id})">
             <div class="v-card-main">
               <div class="cover-wrap${hasVisual ? '' : ' no-cover'}" onclick="focusAndPreview(${idx}, ${it.id})">
                 <input class="card-check" type="checkbox" ${checked} onclick="event.stopPropagation(); toggleSelectId(${it.id}, this.checked)" />
@@ -2790,12 +2792,33 @@
     }
 
     let _catPopoverItemId = null;
+    function setFocusedCardById(id) {
+      const idx = triageState.items.findIndex((x) => x.id === id);
+      if (idx < 0) return;
+      if (triageState.focusedIndex === idx) return;
+      triageState.focusedIndex = idx;
+      syncFocusedCardEl();
+    }
+    function syncFocusedCardEl(scrollInto = false) {
+      const cards = document.querySelectorAll('.v-card:not(.removing)');
+      let targetEl = null;
+      const curItem = triageState.items[triageState.focusedIndex];
+      const curId = curItem ? String(curItem.id) : '';
+      cards.forEach((el) => {
+        const hit = curId && el.dataset.id === curId;
+        el.classList.toggle('focused', !!hit);
+        if (hit) targetEl = el;
+      });
+      if (scrollInto && targetEl) {
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    }
     function closeCardCatPopover() {
       const pop = $('cat-popover');
       if (pop) pop.classList.remove('open');
       _catPopoverItemId = null;
     }
-    function openCardCatPopover(itemId, anchorEl) {
+    function openCardCatPopover(itemId, anchorEl = null) {
       const pop = $('cat-popover');
       const gridEl = $('cat-popover-grid');
       if (!pop || !gridEl) return;
@@ -2803,22 +2826,39 @@
       const item = triageState.items.find((x) => x.id === itemId);
       const curCat = (item && item.decision === 'keep') ? (item.category || '') : '';
       const allCats = triageState.categories.length ? triageState.categories : ['整理归档'];
-      gridEl.innerHTML = allCats.map((c) => {
+      gridEl.innerHTML = allCats.map((c, i) => {
         const act = c === curCat ? ' active' : '';
-        return `<button type="button" class="cat-popover-btn${act}" data-cat="${esc(c)}" title="${esc(c)}" onclick="pickCardCatFromPopover(this.dataset.cat)">${esc(c)}</button>`;
+        const hk = i < 9 ? `<span style="opacity:.65;font-size:11px;margin-right:3px;">${i + 1}.</span>` : '';
+        return `<button type="button" class="cat-popover-btn${act}" data-cat="${esc(c)}" title="${esc(c)}" onclick="pickCardCatFromPopover(this.dataset.cat)">${hk}${esc(c)}</button>`;
       }).join('');
       pop.classList.add('open');
-      const r = anchorEl.getBoundingClientRect();
-      const pw = Math.min(440, window.innerWidth - 24);
-      const left = Math.max(12, Math.min(r.left, window.innerWidth - pw - 12));
-      const top = Math.max(12, Math.min(r.bottom + 6, window.innerHeight - 332));
+      const pw = Math.min(460, window.innerWidth - 24);
+      const pvOpen = $('preview-modal') && $('preview-modal').classList.contains('open');
+      let left = Math.max(12, Math.round((window.innerWidth - pw) / 2));
+      let top = Math.max(24, Math.round((window.innerHeight - 300) / 2));
+      if (!pvOpen) {
+        const el = anchorEl || document.querySelector(`.v-card[data-id="${itemId}"]`);
+        if (el) {
+          const r = el.getBoundingClientRect();
+          left = Math.max(12, Math.min(r.right - pw, window.innerWidth - pw - 12));
+          if (left < 12) left = 12;
+          top = Math.max(12, Math.min(r.bottom + 6, window.innerHeight - 332));
+        }
+      }
       pop.style.left = `${Math.round(left)}px`;
       pop.style.top = `${Math.round(top)}px`;
     }
-    function pickCardCatFromPopover(catName) {
+    async function pickCardCatFromPopover(catName) {
       const id = _catPopoverItemId;
       closeCardCatPopover();
-      if (id != null) assignSingleCategory(id, catName);
+      if (id == null) return;
+      const pvOpen = $('preview-modal') && $('preview-modal').classList.contains('open');
+      if (pvOpen && previewCurrentId === id) {
+        await assignSingleCategory(id, catName);
+        await stepPreview(1, true);
+      } else {
+        await assignSingleCategory(id, catName);
+      }
     }
     document.addEventListener('click', (e) => {
       const pop = $('cat-popover');
@@ -2858,11 +2898,18 @@
       if (triageState.filterDecision === 'pending' && decision !== 'pending') {
         const cardEl = document.querySelector(`.v-card[data-id="${id}"]`);
         if (cardEl) {
+          cardEl.classList.remove('focused');
           cardEl.classList.add('removing');
           setTimeout(() => { cardEl.remove(); }, 165);
         }
         if (idx >= 0) triageState.items.splice(idx, 1);
         triageState.total = Math.max(0, (triageState.total || 0) - 1);
+        if (triageState.items.length > 0) {
+          triageState.focusedIndex = Math.min(Math.max(0, idx), triageState.items.length - 1);
+          syncFocusedCardEl(true);
+        } else {
+          triageState.focusedIndex = -1;
+        }
         renderPagers();
         toast(decision === 'keep' ? `✅ 已归入「${chosenCat}」` : '🗑 已标为没用（待清理）', 'ok');
         if (triageState.items.length === 0) {
@@ -3113,7 +3160,11 @@
       const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
       if (['input', 'textarea', 'select'].includes(tag)) return;
 
+      const pop = $('cat-popover');
+      const popOpen = !!(pop && pop.classList.contains('open'));
+
       if (e.key === 'Escape') {
+        if (popOpen) { closeCardCatPopover(); return; }
         closePreviewModal();
         closeModal('execute-modal');
         closeModal('rules-modal');
@@ -3125,58 +3176,57 @@
       if (!triageState.items.length) return;
       if (triageState.focusedIndex < 0 || triageState.focusedIndex >= triageState.items.length) {
         triageState.focusedIndex = 0;
+        syncFocusedCardEl();
       }
       const curItem = triageState.items[triageState.focusedIndex];
+      const targetId = pvOpen && previewCurrentId ? previewCurrentId : curItem.id;
 
       if (e.code === 'Space') {
         e.preventDefault();
+        if (popOpen) closeCardCatPopover();
         if (pvOpen) closePreviewModal();
         else await openPreviewModal(curItem.id);
-      } else if (e.key === 'ArrowRight' || e.key === 'j' || e.key === 'J') {
+      } else if (e.key === 'Enter' && popOpen) {
         e.preventDefault();
-        if (pvOpen) await stepPreview(1);
-        else {
-          if (triageState.focusedIndex + 1 < triageState.items.length) {
-            triageState.focusedIndex += 1;
-            renderTriageGrid();
-          } else turnPage(1);
-        }
-      } else if (e.key === 'ArrowLeft' || e.key === 'k' || e.key === 'K') {
-        e.preventDefault();
-        if (pvOpen) await stepPreview(-1);
-        else if (triageState.focusedIndex > 0) {
-          triageState.focusedIndex -= 1;
-          renderTriageGrid();
-        } else turnPage(-1);
+        const defCat = ($('batch-cat-select') && $('batch-cat-select').value) || triageState.categories[0] || '整理归档';
+        await pickCardCatFromPopover(defCat);
       } else if (e.key === 'a' || e.key === 'A') {
         e.preventDefault();
-        if (pvOpen) await markPreviewItem('keep');
-        else {
-          await quickMarkSingle(curItem.id, 'keep');
-          triageState.focusedIndex = Math.min(triageState.items.length - 1, triageState.focusedIndex + 1);
+        if (popOpen && _catPopoverItemId === targetId) {
+          const defCat = ($('batch-cat-select') && $('batch-cat-select').value) || triageState.categories[0] || '整理归档';
+          await pickCardCatFromPopover(defCat);
+        } else {
+          openCardCatPopover(targetId);
         }
       } else if (e.key === 'd' || e.key === 'D' || e.key === 'Delete') {
         e.preventDefault();
+        closeCardCatPopover();
         if (pvOpen) await markPreviewItem('delete');
         else {
+          const prevLen = triageState.items.length;
           await quickMarkSingle(curItem.id, 'delete');
-          triageState.focusedIndex = Math.min(triageState.items.length - 1, triageState.focusedIndex + 1);
+          if (triageState.items.length === prevLen && triageState.items.length > 0) {
+            triageState.focusedIndex = Math.min(triageState.items.length - 1, triageState.focusedIndex + 1);
+            syncFocusedCardEl(true);
+          }
         }
       } else if (/^[1-9]$/.test(e.key)) {
         const idxCat = parseInt(e.key, 10) - 1;
         const cat = triageState.categories[idxCat];
         if (!cat) return;
         e.preventDefault();
-        const targetId = pvOpen && previewCurrentId ? previewCurrentId : curItem.id;
-        await api('/api/triage/mark', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ids: [targetId], decision: 'keep', category: cat }),
-        });
-        toast(`⚡ 快捷键分入「${cat}」`, 'ok');
-        if (pvOpen) await stepPreview(1, true);
-        else triageState.focusedIndex = Math.min(triageState.items.length - 1, triageState.focusedIndex + 1);
-        loadTriageItems();
+        closeCardCatPopover();
+        if (pvOpen) {
+          await assignSingleCategory(targetId, cat);
+          await stepPreview(1, true);
+        } else {
+          const prevLen = triageState.items.length;
+          await assignSingleCategory(targetId, cat);
+          if (triageState.items.length === prevLen && triageState.items.length > 0) {
+            triageState.focusedIndex = Math.min(triageState.items.length - 1, triageState.focusedIndex + 1);
+            syncFocusedCardEl(true);
+          }
+        }
       }
     });
 
