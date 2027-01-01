@@ -8,7 +8,7 @@
 #include <wchar.h>
 #include <string.h>
 
-#define APP_TITLE_W L"东东视频下载工具箱 v2.7.4"
+#define APP_TITLE_W L"东东视频下载工具箱 v2.8.5"
 #define APP_PORT 8765
 
 static int dir_exists_w(const wchar_t *path) {
@@ -145,12 +145,12 @@ static int is_server_alive_once(DWORD timeoutMs) {
 }
 
 static int is_server_alive(void) {
-    return is_server_alive_once(1200);
+    return is_server_alive_once(2000);
 }
 
 static int is_server_alive_retry(int attempts, DWORD gapMs) {
     for (int i = 0; i < attempts; i++) {
-        if (is_server_alive_once(1200)) return 1;
+        if (is_server_alive_once(2000)) return 1;
         if (i + 1 < attempts) Sleep(gapMs);
     }
     return 0;
@@ -201,6 +201,12 @@ static int is_our_process_path(const wchar_t *procPath, const wchar_t *exeDir) {
         return 1;
     }
     return 0;
+}
+
+static int is_python_process_path(const wchar_t *procPath) {
+    if (!procPath || !procPath[0]) return 0;
+    const wchar_t *base = path_basename_w(procPath);
+    return (_wcsicmp(base, L"python.exe") == 0 || _wcsicmp(base, L"pythonw.exe") == 0);
 }
 
 static int terminate_pid_and_wait_port(DWORD pid) {
@@ -326,7 +332,7 @@ static int run_bootstrap(const wchar_t *exeDir, const wchar_t *exePath) {
         _snwprintf(
             msg,
             1199,
-            L"当前路径未包含内置离线环境 runtime\\，且缺失安装脚本 launcher\\bootstrap.ps1。\n\n当前程序路径：\n%ls\n\n请重新运行【东东视频下载工具箱-v2.7.4-全离线安装程序.exe】进行修复安装。",
+            L"当前路径未包含内置离线环境 runtime\\，且缺失安装脚本 launcher\\bootstrap.ps1。\n\n当前程序路径：\n%ls\n\n请重新运行【东东视频下载工具箱-v2.8.5-全离线安装程序.exe】进行修复安装。",
             exePath
         );
         MessageBoxW(NULL, msg, APP_TITLE_W, MB_OK | MB_ICONERROR);
@@ -354,7 +360,7 @@ static int run_bootstrap(const wchar_t *exeDir, const wchar_t *exePath) {
         _snwprintf(
             msg,
             1023,
-            L"无法启动 PowerShell 补齐环境。\n\n当前程序路径：\n%ls\n\n建议直接下载【东东视频下载工具箱-v2.7.4-全离线安装程序.exe】免网安装。",
+            L"无法启动 PowerShell 补齐环境。\n\n当前程序路径：\n%ls\n\n建议直接下载【东东视频下载工具箱-v2.8.5-全离线安装程序.exe】免网安装。",
             exePath
         );
         MessageBoxW(NULL, msg, APP_TITLE_W, MB_OK | MB_ICONERROR);
@@ -396,43 +402,48 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR pCmdLine, int nCmdSh
     }
 
     if (is_port_in_use()) {
-        // Give a briefly busy toolbox server two extra chances before treating port 8765 as stuck
-        if (is_server_alive_retry(2, 400)) {
+        // Give a briefly busy toolbox server extra chances before treating port 8765 as stuck
+        if (is_server_alive_retry(3, 500)) {
             open_app_window(L"http://127.0.0.1:8765");
             if (hMutex) CloseHandle(hMutex);
             WSACleanup();
             return 0;
         }
 
-        DWORD ownerPid = find_pid_on_port(APP_PORT);
-        wchar_t ownerPath[MAX_PATH] = {0};
-        if (ownerPid != 0) {
-            get_process_image_path(ownerPid, ownerPath, MAX_PATH);
-        }
-
-        // If owned by our own installation directory (hung or old server), restart cleanly without bothering the user
-        if (ownerPid != 0 && is_our_process_path(ownerPath, exeDir)) {
-            if (!terminate_pid_and_wait_port(ownerPid)) {
-                wchar_t msg[1024] = {0};
-                _snwprintf(
-                    msg,
-                    1023,
-                    L"检测到本软件残留后台进程（PID: %lu）无响应，但未能自动结束。\n\n请在任务管理器中结束 pythonw.exe / python.exe 后重新双击打开。",
-                    (unsigned long)ownerPid
-                );
-                MessageBoxW(NULL, msg, APP_TITLE_W, MB_OK | MB_ICONWARNING);
-                if (hMutex) CloseHandle(hMutex);
-                WSACleanup();
-                return 1;
+        // Silently terminate any hung server from our directory or python/pythonw (up to 3 rounds for inherited sockets)
+        for (int round = 0; round < 3 && is_port_in_use(); round++) {
+            DWORD ownerPid = find_pid_on_port(APP_PORT);
+            wchar_t ownerPath[MAX_PATH] = {0};
+            if (ownerPid != 0) {
+                get_process_image_path(ownerPid, ownerPath, MAX_PATH);
             }
-        } else {
+
+            if (ownerPid != 0 && (is_our_process_path(ownerPath, exeDir) || is_python_process_path(ownerPath))) {
+                if (!terminate_pid_and_wait_port(ownerPid)) {
+                    if (round == 2) {
+                        wchar_t msg[1024] = {0};
+                        _snwprintf(
+                            msg,
+                            1023,
+                            L"检测到本软件残留后台进程（PID: %lu）无响应，但未能自动结束。\n\n请在任务管理器中结束 pythonw.exe / python.exe 后重新双击打开。",
+                            (unsigned long)ownerPid
+                        );
+                        MessageBoxW(NULL, msg, APP_TITLE_W, MB_OK | MB_ICONWARNING);
+                        if (hMutex) CloseHandle(hMutex);
+                        WSACleanup();
+                        return 1;
+                    }
+                }
+                continue;
+            }
+
             const wchar_t *baseName = ownerPath[0] ? path_basename_w(ownerPath) : L"未知进程";
             wchar_t msg[1400] = {0};
             if (ownerPid != 0) {
                 _snwprintf(
                     msg,
                     1399,
-                    L"本地端口 8765 仍被以下后台进程占用：\n\n进程：%ls（PID: %lu）\n路径：%ls\n\n这通常是之前关闭的旧网页版工具箱仍在后台运行。\n是否自动结束该进程并立即启动东东视频下载工具箱？",
+                    L"本地端口 8765 仍被以下后台进程占用：\n\n进程：%ls（PID: %lu）\n路径：%ls\n\n是否自动结束该进程并立即启动东东视频下载工具箱？",
                     baseName,
                     (unsigned long)ownerPid,
                     ownerPath[0] ? ownerPath : L"（无权限读取路径）"
@@ -508,7 +519,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR pCmdLine, int nCmdSh
             _snwprintf(
                 msg,
                 2047,
-                L"内置离线环境校验未通过（实际为本地组件异常或被安全软件拦截）。\n\n当前程序路径：\n%ls\n\n详细诊断 (data\\dep_check.log)：\n%ls\n\n请重新运行【东东视频下载工具箱-v2.7.4-全离线安装程序.exe】修复。",
+                L"内置离线环境校验未通过（实际为本地组件异常或被安全软件拦截）。\n\n当前程序路径：\n%ls\n\n详细诊断 (data\\dep_check.log)：\n%ls\n\n请重新运行【东东视频下载工具箱-v2.8.5-全离线安装程序.exe】修复。",
                 exePath,
                 snip
             );
@@ -528,7 +539,7 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE hPrev, PWSTR pCmdLine, int nCmdSh
             _snwprintf(
                 msg,
                 2047,
-                L"当前目录缺少离线 runtime 环境，在线补齐也未能完成。\n\n当前程序路径：\n%ls\n\n建议直接运行【东东视频下载工具箱-v2.7.4-全离线安装程序.exe】或解压【v2.7.4 全离线便携版.zip】免网使用。\n\n日志摘要：\n%ls",
+                L"当前目录缺少离线 runtime 环境，在线补齐也未能完成。\n\n当前程序路径：\n%ls\n\n建议直接运行【东东视频下载工具箱-v2.8.5-全离线安装程序.exe】或解压【v2.8.5 全离线便携版.zip】免网使用。\n\n日志摘要：\n%ls",
                 exePath,
                 snip
             );
