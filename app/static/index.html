@@ -1267,7 +1267,7 @@
     <div class="splash-card">
       <img class="splash-avatar" src="/static/assets/app_icon.png" alt="东东看板娘" />
       <div class="splash-title">东东视频下载工具箱</div>
-      <div class="splash-ver">v2.8.7 极速交互版</div>
+      <div class="splash-ver">v2.8.8 极速交互版</div>
       <div class="splash-bar"><div class="splash-bar-fill"></div></div>
       <div class="splash-tip">正在唤醒可爱小助手…（点击任意处跳过）</div>
     </div>
@@ -1282,7 +1282,7 @@
       <div class="brand">
         <img class="brand-icon" src="/static/assets/app_icon.png" alt="东东图标" />
         <div>
-          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.8.7 极速交互版</span></h1>
+          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.8.8 极速交互版</span></h1>
         </div>
       </div>
 
@@ -1334,8 +1334,8 @@
           <div>
             <div class="sidebar-section-title">📂 整理空间</div>
             <div id="triage-stats" class="stats-row">
-              <div class="stat-chip active" data-dec="all" onclick="setDecisionFilter('all')"><span>全部</span> <span class="num" id="st-all">0</span></div>
-              <div class="stat-chip" data-dec="pending" onclick="setDecisionFilter('pending')"><span>⏳ 待决定</span> <span class="num" id="st-pending">0</span></div>
+              <div class="stat-chip" data-dec="all" onclick="setDecisionFilter('all')"><span>全部</span> <span class="num" id="st-all">0</span></div>
+              <div class="stat-chip active" data-dec="pending" onclick="setDecisionFilter('pending')"><span>⏳ 待决定</span> <span class="num" id="st-pending">0</span></div>
               <div class="stat-chip" data-dec="keep" onclick="setDecisionFilter('keep')"><span>✅ 有用准备下</span> <span class="num" id="st-keep">0</span></div>
               <div class="stat-chip" data-dec="delete" onclick="setDecisionFilter('delete')"><span>🗑 没用准备清理</span> <span class="num" id="st-delete">0</span></div>
               <div class="stat-chip" data-dec="downloaded" onclick="setDecisionFilter('downloaded')"><span>💾 已下到本地</span> <span class="num" id="st-downloaded">0</span></div>
@@ -1399,6 +1399,7 @@
               </div>
               <select id="f-sort" onchange="reloadTriageFromPage1()" style="padding:6px 8px;font-size:12px;">
                 <option value="recent">默认顺序</option>
+                <option value="recently_updated">最近整理（由近到远）</option>
                 <option value="newest_pub">最新发布</option>
                 <option value="oldest_pub">最早发布</option>
                 <option value="shortest">最短优先</option>
@@ -1900,6 +1901,17 @@
       return String(n);
     }
 
+    function fmtDateTime(sec) {
+      if (!sec || Number(sec) <= 0) return '';
+      const d = new Date(Number(sec) * 1000);
+      if (isNaN(d.getTime())) return '';
+      const p = (x) => String(x).padStart(2, '0');
+      return {
+        short: `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`,
+        full: `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`,
+      };
+    }
+
     async function api(url, opts = {}) {
       const res = await fetch(url, opts);
       if (!res.ok) {
@@ -1930,7 +1942,7 @@
       categories: [],
       category_counts: {},
       sources: [],
-      filterDecision: 'all',
+      filterDecision: 'pending',
       filterCategory: '',
       selectedIds: new Set(),
       focusedIndex: -1,
@@ -2265,6 +2277,14 @@
       document.querySelectorAll('#triage-stats .stat-chip').forEach((el) => {
         el.classList.toggle('active', el.dataset.dec === dec);
       });
+      const sortEl = $('f-sort');
+      if (sortEl) {
+        if (['keep', 'delete', 'downloaded', 'cleaned'].includes(dec) && sortEl.value === 'recent') {
+          sortEl.value = 'recently_updated';
+        } else if (dec === 'pending' && sortEl.value === 'recently_updated') {
+          sortEl.value = 'recent';
+        }
+      }
       reloadTriageFromPage1();
     }
 
@@ -2517,7 +2537,18 @@
                   <span>♥ ${fmtCount(it.digg_count)}${pubDate ? ' · ' + pubDate : ''}</span>
                 </div>
                 ${tagsArr.length ? `<div class="v-tags">${tagsArr.map((t) => `<span class="v-tag">${esc(t)}</span>`).join('')}</div>` : ''}
-                ${statusBadges ? `<div class="v-state-line">${statusBadges}</div>` : `<div class="v-state-line"><span class="mini-badge">${esc(it.source_name || '我的喜欢')}</span></div>`}
+                <div class="v-state-line">
+                  ${statusBadges ? statusBadges : `<span class="mini-badge">${esc(it.source_name || '我的喜欢')}</span>`}
+                  ${(() => {
+                    if (it.decision === 'pending' && it.cleanup_status !== 'done') return '';
+                    const dt = fmtDateTime(it.updated_at);
+                    const tsHtml = dt ? `<span class="mini-badge" style="background:#eef2ff;color:#4338ca;" title="整理时间：${esc(dt.full)}">🕒 ${esc(dt.short)}</span>` : '';
+                    const undoHtml = it.cleanup_status !== 'done'
+                      ? `<button type="button" class="mini-badge" style="border:1px solid #cbd5e1;background:#fff;color:#475569;cursor:pointer;" onclick="event.stopPropagation(); quickMarkSingle(${it.id}, 'pending')" title="撤回并放回「待决定」">↩️ 撤回待定</button>`
+                      : '';
+                    return tsHtml + undoHtml;
+                  })()}
+                </div>
               </div>
             </div>
             <div class="v-actions">

@@ -473,6 +473,7 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
         )
         order_map = {
             "recent": "id ASC",
+            "recently_updated": "COALESCE(updated_at, 0) DESC, id DESC",
             "newest_pub": "create_time DESC, id ASC",
             "oldest_pub": "CASE WHEN create_time > 0 THEN create_time ELSE 9999999999 END ASC, id ASC",
             "shortest": "CASE WHEN duration > 0 THEN duration ELSE 999999 END ASC, id ASC",
@@ -490,7 +491,7 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
                 SELECT id, video_key, platform, video_id, url, title, tags, author, author_id,
                        cover_url, duration, digg_count, create_time, kind, aweme_type,
                        source_kind, source_name, collects_id, decision, category,
-                       download_status, cleanup_status, output_path, imported_at
+                       download_status, cleanup_status, output_path, imported_at, updated_at
                 FROM triage_items
                 WHERE {where_sql}
                 ORDER BY {order_sql}
