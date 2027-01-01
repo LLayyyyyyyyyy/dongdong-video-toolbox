@@ -1110,24 +1110,35 @@ class DouyinCDPManager:
         (async () => {{
           {_DOUYIN_COMMON_JS}
           try {{
+            const hasDomLogin = (() => {{
+              const ck = String(document.cookie || "");
+              const hasCookie = /sessionid_ss=|sessionid=|sid_guard=/.test(ck);
+              const txt = String((document.body && document.body.innerText) || "");
+              const hasProfileTxt = /抖音号[：:]\s*\w+/.test(txt) || txt.includes("退出登录");
+              const isSelf = String(location.pathname || "").startsWith("/user/self") && hasProfileTxt;
+              return hasCookie || isSelf || hasProfileTxt;
+            }})();
             const url = __ddBuildUrl("/aweme/v1/web/collects/list/", {{ cursor: 0, count: 1 }}, "collects_folders");
             const r = await fetch(url, {{ credentials: "include" }});
             const txt = await r.text();
             let j = null;
             try {{ j = __ddParseBig(txt); }} catch {{}}
-            if (r.status === 403 || r.status === 429) {{
-              return {{ logged_in: false, risk: "HTTP " + r.status + " 风控/限流" }};
-            }}
             if (j && typeof j === "object") {{
               const sc = Number(j.status_code);
               if (sc === 0) return {{ logged_in: true, risk: "" }};
-              if ([8, 2154, 10000, 3002060, 2096].includes(sc)) {{
-                return {{ logged_in: false, risk: "抖音登录态异常 (code=" + sc + " " + (j.status_msg || "") + ")" }};
-              }}
               if (j.verify_data || j.vc_type) {{
                 return {{ logged_in: false, risk: "触发抖音安全验证" }};
               }}
+              if ([8, 2154, 10000, 3002060, 2096].includes(sc)) {{
+                if (hasDomLogin) return {{ logged_in: true, risk: "" }};
+                return {{ logged_in: false, risk: "抖音登录态异常 (code=" + sc + " " + (j.status_msg || "") + ")" }};
+              }}
             }}
+            if (r.status === 403 || r.status === 429) {{
+              if (hasDomLogin) return {{ logged_in: true, risk: "" }};
+              return {{ logged_in: false, risk: "HTTP " + r.status + " 风控/限流" }};
+            }}
+            if (hasDomLogin) return {{ logged_in: true, risk: "" }};
             return {{ logged_in: false, risk: "" }};
           }} catch (e) {{
             return {{ logged_in: false, risk: "", error: String(e) }};
