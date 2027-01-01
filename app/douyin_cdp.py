@@ -789,6 +789,10 @@ class DouyinCDPManager:
                 raise RuntimeError("本地抖音窗口未运行")
         ws_url = self._get_douyin_ws_url(port, allow_any=False)
         if not ws_url:
+            if self.navigate_to_url(DOUYIN_HOME_URL, timeout=10.0):
+                time.sleep(1.5)
+                ws_url = self._get_douyin_ws_url(port, allow_any=False)
+        if not ws_url:
             raise RuntimeError("未找到抖音页面标签")
 
         full_expr = (_DOUYIN_HARVEST_JS + ";\n" + expression) if install_harvester else expression

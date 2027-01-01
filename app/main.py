@@ -2476,7 +2476,7 @@ def health() -> Dict[str, Any]:
     return {
         "ok": True,
         "app_name": "东东视频下载工具箱",
-        "version": "2.7.4",
+        "version": "2.7.5",
         "ffmpeg": bool(get_ffmpeg_path()),
         "deno": bool(get_deno_path()),
         "auto_proxy": get_auto_proxy(),
@@ -2587,13 +2587,18 @@ def _local_cdp_cleanup_loop() -> None:
                 ),
             )
         else:
+            err_msg = str(res.get("error") or "取消操作未成功")
+            if any(k in err_msg for k in ("未找到抖音页面标签", "本地抖音窗口未运行", "本地窗口无响应")):
+                # Transient tab/window error: keep item pending and retry shortly instead of burning through the queue
+                time.sleep(5.0)
+                continue
             report_cleanup_result(
                 int(job["id"]),
                 CleanupReportRequest(
                     status="failed",
                     did_uncollect=bool(res.get("didUncollect")),
                     did_unlike=bool(res.get("didUnlike")),
-                    error=str(res.get("error") or "取消操作未成功"),
+                    error=err_msg,
                 ),
             )
 
