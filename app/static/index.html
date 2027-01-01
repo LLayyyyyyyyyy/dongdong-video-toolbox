@@ -687,6 +687,7 @@
       padding: 8px 10px;
       background: rgba(248, 250, 252, 0.96);
       border-bottom: 1px solid rgba(226, 232, 240, 0.9);
+      flex-wrap: wrap;
     }
     .v-actions select {
       flex: 1;
@@ -699,10 +700,236 @@
       background: #fff;
     }
     .v-actions .btn {
+      padding: 6px 10px;
+      font-size: 12px;
+      font-weight: 800;
+      border-radius: 8px;
+    }
+    .v-card.removing {
+      opacity: 0 !important;
+      transform: scale(0.92) translateY(-6px) !important;
+      pointer-events: none;
+      transition: opacity 0.16s ease, transform 0.16s ease !important;
+    }
+    .card-cat-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      flex: 1;
+      min-width: 0;
+      align-items: center;
+    }
+    .card-cat-pill {
+      border: 1px solid rgba(203, 213, 225, 0.95);
+      background: #fff;
+      color: #334155;
+      border-radius: 7px;
+      padding: 4px 8px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      max-width: 96px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      transition: all 0.12s;
+    }
+    .card-cat-pill:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+      background: rgba(255, 95, 158, 0.08);
+    }
+    .card-cat-pill.active {
+      border-color: #16a34a;
+      background: #dcfce7;
+      color: #15803d;
+    }
+    .card-cat-pill.more {
+      border-style: dashed;
+      color: #6366f1;
+      border-color: rgba(99, 102, 241, 0.45);
+      background: rgba(99, 102, 241, 0.05);
+    }
+    .card-decision-btns {
+      display: flex;
+      gap: 4px;
+      flex-shrink: 0;
+      margin-left: auto;
+    }
+
+    /* v2.8.0 Clean Left Sidebar + Right Card Workspace */
+    .triage-shell {
+      display: grid;
+      grid-template-columns: 224px minmax(0, 1fr);
+      gap: 14px;
+      align-items: start;
+    }
+    @media (max-width: 980px) {
+      .triage-shell { grid-template-columns: 1fr; }
+    }
+    .triage-sidebar {
+      position: sticky;
+      top: 10px;
+      padding: 12px !important;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      max-height: calc(100vh - 20px);
+      overflow-y: auto;
+    }
+    .triage-sidebar .stats-row {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      margin: 0 !important;
+    }
+    .triage-sidebar .stat-chip {
+      width: 100%;
+      justify-content: space-between;
+      padding: 7px 10px;
+      font-size: 12px;
+      border-radius: 10px;
+    }
+    .triage-sidebar .cat-shelf {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 5px;
+      margin: 0 !important;
+      padding: 0 !important;
+      background: transparent !important;
+      border: 0 !important;
+    }
+    .triage-sidebar .cat-chip {
+      width: 100%;
+      justify-content: space-between;
+      text-align: left;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      padding: 6px 9px;
+      font-size: 12px;
+    }
+    .sidebar-section-title {
+      font-size: 11px;
+      font-weight: 800;
+      color: var(--muted);
+      letter-spacing: 0.4px;
+      margin-bottom: 4px;
+      padding: 0 2px;
+    }
+    .sidebar-tools summary {
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 700;
+      color: #475569;
+      padding: 6px 8px;
+      border-radius: 9px;
+      background: rgba(241, 245, 249, 0.9);
+      user-select: none;
+      list-style: none;
+    }
+    .sidebar-tools summary::-webkit-details-marker { display: none; }
+    .sidebar-tools-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      margin-top: 7px;
+    }
+    .sidebar-tools-list .btn {
+      width: 100%;
+      justify-content: flex-start;
+      text-align: left;
+    }
+    .triage-main {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .triage-topbar-card {
+      padding: 10px 12px !important;
+      margin: 0 !important;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .triage-slim-row {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .triage-slim-row input#f-q {
+      flex: 1;
+      min-width: 180px;
       padding: 7px 11px;
       font-size: 13px;
+    }
+    .triage-more-filters summary {
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+      user-select: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    /* Shared floating category popover for dozens of folders */
+    #cat-popover {
+      position: fixed;
+      z-index: 120;
+      display: none;
+      min-width: 260px;
+      max-width: min(460px, 92vw);
+      max-height: 320px;
+      overflow-y: auto;
+      padding: 10px;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.98);
+      border: 1px solid rgba(203, 213, 225, 0.95);
+      box-shadow: 0 18px 46px rgba(15, 23, 42, 0.24);
+      backdrop-filter: blur(10px);
+    }
+    #cat-popover.open { display: block; }
+    .cat-popover-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12px;
       font-weight: 800;
-      border-radius: 9px;
+      color: #334155;
+      margin-bottom: 8px;
+    }
+    .cat-popover-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+      gap: 6px;
+    }
+    .cat-popover-btn {
+      border: 1px solid rgba(203, 213, 225, 0.95);
+      background: #f8fafc;
+      color: #1e293b;
+      border-radius: 8px;
+      padding: 7px 8px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      transition: all 0.12s;
+    }
+    .cat-popover-btn:hover {
+      background: rgba(255, 95, 158, 0.12);
+      border-color: var(--accent);
+      color: #be185d;
+    }
+    .cat-popover-btn.active {
+      background: #dcfce7;
+      border-color: #16a34a;
+      color: #15803d;
     }
 
     /* Pagination */
@@ -1026,7 +1253,7 @@
     <div class="splash-card">
       <img class="splash-avatar" src="/static/assets/app_icon.png" alt="东东看板娘" />
       <div class="splash-title">东东视频下载工具箱</div>
-      <div class="splash-ver">v2.7.10 极速离线版</div>
+      <div class="splash-ver">v2.8.0 极速交互版</div>
       <div class="splash-bar"><div class="splash-bar-fill"></div></div>
       <div class="splash-tip">正在唤醒可爱小助手…（点击任意处跳过）</div>
     </div>
@@ -1041,7 +1268,7 @@
       <div class="brand">
         <img class="brand-icon" src="/static/assets/app_icon.png" alt="东东图标" />
         <div>
-          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.7.10 极速离线版</span></h1>
+          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.8.0 极速交互版</span></h1>
         </div>
       </div>
 
@@ -1085,156 +1312,164 @@
       </div>
     </div>
 
-    <!-- ==================== TAB 1: DOUYIN TRIAGE WORKBENCH ==================== -->
+    <!-- ==================== TAB 1: DOUYIN TRIAGE WORKBENCH (v2.8.0 Sidebar + Instant Cards) ==================== -->
     <section id="tab-triage">
-      <div class="glass-card">
-        <div class="guide-banner">
-          <div class="guide-steps">
-            <span><b>①</b> 点顶部「📱 登录抖音」扫码一次，再点「📥 同步喜欢/收藏」（全程无需开浏览器插件）</span>
-            <span><b>②</b> 在下方挑出要用的视频（点「有用」选分类 / 不要的标「没用」）</span>
-            <span><b>③</b> 点右侧「🚀 一键开始执行」，下完自动在本地后台静默清理！</span>
-          </div>
-          <button class="btn btn-pink" onclick="openExecuteModal()">🚀 一键开始执行</button>
-        </div>
-
-        <div id="cleanup-strip" class="cleanup-strip hidden">
-          <div style="flex:1;min-width:240px;">
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-              <b id="cleanup-strip-title">🧹 自动清理进度：</b>
-              <span id="cleanup-strip-detail">待清理 0 · 已完成 0</span>
-              <span id="cleanup-strip-pct" style="font-weight:800;color:#b45309;">0%</span>
-            </div>
-            <div class="cleanup-progress-track">
-              <div id="cleanup-progress-fill" class="cleanup-progress-fill"></div>
+      <div class="triage-shell">
+        <!-- Left Compact Sidebar: Status, Categories, Low-Frequency Tools -->
+        <aside class="glass-card triage-sidebar">
+          <div>
+            <div class="sidebar-section-title">📂 整理空间</div>
+            <div id="triage-stats" class="stats-row">
+              <div class="stat-chip active" data-dec="all" onclick="setDecisionFilter('all')"><span>全部</span> <span class="num" id="st-all">0</span></div>
+              <div class="stat-chip" data-dec="pending" onclick="setDecisionFilter('pending')"><span>⏳ 待决定</span> <span class="num" id="st-pending">0</span></div>
+              <div class="stat-chip" data-dec="keep" onclick="setDecisionFilter('keep')"><span>✅ 有用准备下</span> <span class="num" id="st-keep">0</span></div>
+              <div class="stat-chip" data-dec="delete" onclick="setDecisionFilter('delete')"><span>🗑 没用准备清理</span> <span class="num" id="st-delete">0</span></div>
+              <div class="stat-chip" data-dec="downloaded" onclick="setDecisionFilter('downloaded')"><span>💾 已下到本地</span> <span class="num" id="st-downloaded">0</span></div>
+              <div class="stat-chip" data-dec="cleaned" onclick="setDecisionFilter('cleaned')"><span>🧹 已清理</span> <span class="num" id="st-cleaned">0</span></div>
+              <div class="stat-chip" data-dec="dead" onclick="setDecisionFilter('dead')"><span>⚠️ 原作品失效</span> <span class="num" id="st-dead">0</span></div>
             </div>
           </div>
-          <div class="btn-group">
-            <button class="btn btn-soft btn-xs" onclick="openDouyinLogin()" title="打开抖音喜欢/收藏页面实时核验是否已清理完成">🔍 核验抖音</button>
-            <button id="btn-verify-sample" class="btn btn-soft btn-xs" onclick="verifyCleanupSample()" title="随机抽查最近 5 条已清理记录，确认抖音服务端已真正取消点赞/收藏">🧪 抽查已清理</button>
-            <button id="btn-pause-cleanup" class="btn btn-soft btn-xs" onclick="pauseCleanup()">⏸ 暂停</button>
-            <button id="btn-resume-cleanup" class="btn btn-success btn-xs" onclick="resumeCleanup()">▶ 继续</button>
-            <a class="btn btn-soft btn-xs" href="/api/cleanup/history-xlsx">📥 备份</a>
-          </div>
-        </div>
 
-        <!-- Stats summary chips -->
-        <div id="triage-stats" class="stats-row">
-          <div class="stat-chip active" data-dec="all" onclick="setDecisionFilter('all')">全部 <span class="num" id="st-all">0</span></div>
-          <div class="stat-chip" data-dec="pending" onclick="setDecisionFilter('pending')">⏳ 待决定 <span class="num" id="st-pending">0</span></div>
-          <div class="stat-chip" data-dec="keep" onclick="setDecisionFilter('keep')">✅ 有用准备下 <span class="num" id="st-keep">0</span></div>
-          <div class="stat-chip" data-dec="delete" onclick="setDecisionFilter('delete')">🗑 没用准备清理 <span class="num" id="st-delete">0</span></div>
-          <div class="stat-chip" data-dec="downloaded" onclick="setDecisionFilter('downloaded')">💾 已下到本地 <span class="num" id="st-downloaded">0</span></div>
-          <div class="stat-chip" data-dec="cleaned" onclick="setDecisionFilter('cleaned')">🧹 已清理 <span class="num" id="st-cleaned">0</span></div>
-          <div class="stat-chip" data-dec="dead" onclick="setDecisionFilter('dead')">⚠️ 原作品失效 <span class="num" id="st-dead">0</span></div>
-        </div>
-
-        <!-- Quick Actions -->
-        <div class="action-toolbar">
-          <div class="btn-group">
-            <button class="btn btn-soft btn-sm" onclick="runAutoClassify()">🪄 智能自动分类</button>
-            <button class="btn btn-soft btn-sm" onclick="openRulesModal()">🏷️ 关键词规则</button>
-            <button class="btn btn-soft btn-sm" onclick="exportTriageExcel()">📥 导出 Excel 清单</button>
-            <button class="btn btn-soft btn-sm" onclick="document.getElementById('import-xlsx-input').click()">📤 导入填好的 Excel</button>
-            <input id="import-xlsx-input" type="file" accept=".xlsx,.csv" class="hidden" onchange="importTriageExcel(this.files[0]); this.value='';" />
+          <div>
+            <div class="sidebar-section-title">📁 归档分类</div>
+            <div id="cat-shelf" class="cat-shelf">
+              <!-- dynamic chips -->
+            </div>
           </div>
-          <div class="btn-group">
-            <button id="btn-clean-all-delete" class="btn btn-danger btn-sm" onclick="cleanupAllDeleted()" title="直接把所有标记为「没用」的视频全部入队清理，不下载、不弹窗">🗑 清理全部没用 (<span id="delete-btn-count">0</span>)</button>
-            <button class="btn btn-warn btn-sm" onclick="runCleanupTrial()" title="先试清理 3 条 marked 没用作品确认安全">🧪 试跑 3 条清理</button>
-            <button id="btn-clean-dead" class="btn btn-soft btn-sm hidden" onclick="cleanupDeadItems()">🧹 一键清理失效 (<span id="dead-count-badge">0</span>)</button>
-            <button class="btn btn-soft btn-sm" onclick="clearTriageScope('done')">🧹 清理已完成项</button>
-            <button class="btn btn-soft btn-sm" onclick="clearTriageScope('all')">🗑 清空整理台</button>
-          </div>
-        </div>
 
-        <!-- Category Folders Shelf -->
-        <div id="cat-shelf" class="cat-shelf">
-          <span style="font-size:12px;font-weight:700;color:var(--muted);">📁 归档分类：</span>
-          <!-- dynamic chips -->
-        </div>
+          <details class="sidebar-tools">
+            <summary>🧰 更多工具与规则 ▾</summary>
+            <div class="sidebar-tools-list">
+              <button class="btn btn-soft btn-xs" onclick="runAutoClassify()">🪄 智能自动分类</button>
+              <button class="btn btn-soft btn-xs" onclick="openRulesModal()">🏷️ 关键词规则</button>
+              <button class="btn btn-soft btn-xs" onclick="exportTriageExcel()">📥 导出 Excel 清单</button>
+              <button class="btn btn-soft btn-xs" onclick="document.getElementById('import-xlsx-input').click()">📤 导入填好的 Excel</button>
+              <input id="import-xlsx-input" type="file" accept=".xlsx,.csv" class="hidden" onchange="importTriageExcel(this.files[0]); this.value='';" />
+              <button class="btn btn-warn btn-xs" onclick="runCleanupTrial()" title="先试清理 3 条 marked 没用作品确认安全">🧪 试跑 3 条清理</button>
+              <button id="btn-clean-dead" class="btn btn-soft btn-xs hidden" onclick="cleanupDeadItems()">🧹 一键清理失效 (<span id="dead-count-badge">0</span>)</button>
+              <button class="btn btn-soft btn-xs" onclick="clearTriageScope('done')">🧹 清理已完成项</button>
+              <button class="btn btn-soft btn-xs" onclick="clearTriageScope('all')">🗑 清空整理台</button>
+            </div>
+          </details>
+        </aside>
 
-        <!-- Filter & Sort Row -->
-        <div class="filter-bar">
-          <input id="f-q" type="text" placeholder="🔍 搜索视频标题、#话题标签、作者名或抖音号..." oninput="debouncedLoadTriage()" />
-          <select id="f-source" onchange="reloadTriageFromPage1()">
-            <option value="">全部来源（喜欢/收藏夹）</option>
-          </select>
-          <select id="f-kind" onchange="syncKindPills(this.value); reloadTriageFromPage1()">
-            <option value="">全部类型</option>
-            <option value="video">🎬 视频</option>
-            <option value="note">🖼️ 图文</option>
-          </select>
-          <div class="btn-group" id="kind-quick-pills" style="gap:4px;">
-            <button type="button" class="btn btn-pink btn-xs" data-kind="" onclick="setKindFilter('')">全部</button>
-            <button type="button" class="btn btn-soft btn-xs" data-kind="video" onclick="setKindFilter('video')">🎬 视频</button>
-            <button type="button" class="btn btn-soft btn-xs" data-kind="note" onclick="setKindFilter('note')">🖼️ 图文</button>
+        <!-- Right Main Area: Cleanup Strip, Single Slim Toolbar, Large Card Grid -->
+        <div class="triage-main">
+          <div id="cleanup-strip" class="cleanup-strip hidden">
+            <div style="flex:1;min-width:220px;">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <b id="cleanup-strip-title">🧹 自动清理进度：</b>
+                <span id="cleanup-strip-detail">待清理 0 · 已完成 0</span>
+                <span id="cleanup-strip-pct" style="font-weight:800;color:#b45309;">0%</span>
+              </div>
+              <div class="cleanup-progress-track">
+                <div id="cleanup-progress-fill" class="cleanup-progress-fill"></div>
+              </div>
+            </div>
+            <div class="btn-group">
+              <button class="btn btn-soft btn-xs" onclick="openDouyinLogin()" title="打开抖音喜欢/收藏页面实时核验是否已清理完成">🔍 核验抖音</button>
+              <button id="btn-verify-sample" class="btn btn-soft btn-xs" onclick="verifyCleanupSample()" title="随机抽查最近 5 条已清理记录，确认抖音服务端已真正取消点赞/收藏">🧪 抽查已清理</button>
+              <button id="btn-pause-cleanup" class="btn btn-soft btn-xs" onclick="pauseCleanup()">⏸ 暂停</button>
+              <button id="btn-resume-cleanup" class="btn btn-success btn-xs" onclick="resumeCleanup()">▶ 继续</button>
+              <a class="btn btn-soft btn-xs" href="/api/cleanup/history-xlsx">📥 备份</a>
+            </div>
           </div>
-          <select id="f-max-dur" onchange="reloadTriageFromPage1()">
-            <option value="0">时长不限</option>
-            <option value="30">≤ 30秒快看</option>
-            <option value="60">≤ 1分钟</option>
-            <option value="180">≤ 3分钟</option>
-          </select>
-          <input id="f-date-from" type="date" title="发布起始日期" onchange="reloadTriageFromPage1()" />
-          <input id="f-date-to" type="date" title="发布结束日期" onchange="reloadTriageFromPage1()" />
-          <select id="f-sort" onchange="reloadTriageFromPage1()">
-            <option value="recent">默认采集顺序</option>
-            <option value="newest_pub">最新发布优先</option>
-            <option value="oldest_pub">最早发布优先</option>
-            <option value="shortest">最短视频优先</option>
-            <option value="most_liked">最多点赞优先</option>
-          </select>
-          <div class="btn-group" id="density-pills" style="gap:4px;" title="切换卡片大小（自动记住）">
-            <button type="button" class="btn btn-pink btn-xs" data-density="large" onclick="setCardDensity('large')">大卡</button>
-            <button type="button" class="btn btn-soft btn-xs" data-density="normal" onclick="setCardDensity('normal')">标准</button>
-            <button type="button" class="btn btn-soft btn-xs" data-density="compact" onclick="setCardDensity('compact')">紧凑</button>
-          </div>
-        </div>
 
-        <!-- Batch Operations Bar -->
-        <div class="batch-bar">
-          <div class="btn-group">
-            <button class="btn btn-soft btn-xs" onclick="selectPageAll(true)">全选本页</button>
-            <button class="btn btn-soft btn-xs" onclick="selectPageAll(false)">取消勾选</button>
-            <span style="font-size:12px;font-weight:700;color:var(--accent);">已勾 <span id="selected-count">0</span> 个</span>
-          </div>
-          <div class="btn-group">
-            <select id="batch-cat-select" style="padding:5px 8px;font-size:12px;"></select>
-            <button class="btn btn-success btn-xs" onclick="batchMarkSelected('keep', false)">✅ 标有用并归入此分类</button>
-            <button class="btn btn-danger btn-xs" onclick="batchMarkSelected('delete', false)">🗑 标没用(去清理)</button>
-            <button class="btn btn-soft btn-xs" onclick="batchMarkSelected('pending', false)">↩️ 设回待定</button>
-            <button class="btn btn-pink btn-xs" onclick="batchMarkFilteredPrompt()" title="把当前搜出来的所有视频（哪怕跨了好多页）一次标完">⚡ 当前筛选全部应用</button>
-          </div>
-        </div>
+          <div class="glass-card triage-topbar-card">
+            <div class="triage-slim-row">
+              <input id="f-q" type="text" placeholder="🔍 搜索标题、#标签、作者或抖音号..." oninput="debouncedLoadTriage()" />
+              <div class="btn-group" id="kind-quick-pills" style="gap:4px;">
+                <button type="button" class="btn btn-pink btn-xs" data-kind="" onclick="setKindFilter('')">全部</button>
+                <button type="button" class="btn btn-soft btn-xs" data-kind="video" onclick="setKindFilter('video')">🎬 视频</button>
+                <button type="button" class="btn btn-soft btn-xs" data-kind="note" onclick="setKindFilter('note')">🖼️ 图文</button>
+              </div>
+              <select id="f-sort" onchange="reloadTriageFromPage1()" style="padding:6px 8px;font-size:12px;">
+                <option value="recent">默认顺序</option>
+                <option value="newest_pub">最新发布</option>
+                <option value="oldest_pub">最早发布</option>
+                <option value="shortest">最短优先</option>
+                <option value="most_liked">最多点赞</option>
+              </select>
+              <div class="btn-group" id="density-pills" style="gap:3px;" title="切换卡片大小（自动记住）">
+                <button type="button" class="btn btn-pink btn-xs" data-density="large" onclick="setCardDensity('large')">大卡</button>
+                <button type="button" class="btn btn-soft btn-xs" data-density="normal" onclick="setCardDensity('normal')">标准</button>
+                <button type="button" class="btn btn-soft btn-xs" data-density="compact" onclick="setCardDensity('compact')">紧凑</button>
+              </div>
+              <button id="btn-clean-all-delete" class="btn btn-danger btn-xs" onclick="cleanupAllDeleted()" title="直接把所有标记为「没用」的视频全部入队清理">🗑 清理没用 (<span id="delete-btn-count">0</span>)</button>
+              <button class="btn btn-pink btn-sm" onclick="openExecuteModal()">🚀 一键开始执行</button>
+            </div>
 
-        <!-- Top Pager + Hotkeys -->
-        <div class="pager">
-          <span class="hotkey-hint">⌨️ 快捷键：<b>Space</b> 试看 · <b>A</b> 有用 · <b>D</b> 没用 · <b>1~9</b> 秒进前9个分类 · <b>← / →</b> 切换</span>
-          <div class="btn-group">
-            <span id="pager-info">共 0 条</span>
-            <button class="btn btn-soft btn-xs" onclick="goToPage(1)">首页</button>
-            <button class="btn btn-soft btn-xs" onclick="turnPage(-1)">◀ 上一页</button>
-            <span id="pager-num">第 1 页</span>
-            <input id="jump-page-input-top" type="number" min="1" value="1" title="输入页码后回车或点跳转" onkeydown="if(event.key==='Enter') jumpToPage('top')" style="width:64px;padding:4px 6px;text-align:center;" />
-            <button class="btn btn-soft btn-xs" onclick="jumpToPage('top')">跳转</button>
-            <button class="btn btn-soft btn-xs" onclick="turnPage(1)">下一页 ▶</button>
-            <button class="btn btn-soft btn-xs" onclick="goToLastPage()">末页</button>
+            <div class="triage-slim-row" style="justify-content:space-between;">
+              <details class="triage-more-filters" style="flex:1;">
+                <summary>⚙️ 筛选与批量操作 ▾</summary>
+                <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">
+                  <div class="filter-bar" style="margin:0;">
+                    <select id="f-source" onchange="reloadTriageFromPage1()">
+                      <option value="">全部来源（喜欢/收藏夹）</option>
+                    </select>
+                    <select id="f-kind" onchange="syncKindPills(this.value); reloadTriageFromPage1()">
+                      <option value="">全部类型</option>
+                      <option value="video">🎬 视频</option>
+                      <option value="note">🖼️ 图文</option>
+                    </select>
+                    <select id="f-max-dur" onchange="reloadTriageFromPage1()">
+                      <option value="0">时长不限</option>
+                      <option value="30">≤ 30秒快看</option>
+                      <option value="60">≤ 1分钟</option>
+                      <option value="180">≤ 3分钟</option>
+                    </select>
+                    <input id="f-date-from" type="date" title="发布起始日期" onchange="reloadTriageFromPage1()" />
+                    <input id="f-date-to" type="date" title="发布结束日期" onchange="reloadTriageFromPage1()" />
+                  </div>
+                  <div class="batch-bar" style="margin:0;">
+                    <div class="btn-group">
+                      <button class="btn btn-soft btn-xs" onclick="selectPageAll(true)">全选本页</button>
+                      <button class="btn btn-soft btn-xs" onclick="selectPageAll(false)">取消勾选</button>
+                      <span style="font-size:12px;font-weight:700;color:var(--accent);">已勾 <span id="selected-count">0</span> 个</span>
+                    </div>
+                    <div class="btn-group">
+                      <select id="batch-cat-select" style="padding:5px 8px;font-size:12px;"></select>
+                      <button class="btn btn-success btn-xs" onclick="batchMarkSelected('keep', false)">✅ 标有用并归入此分类</button>
+                      <button class="btn btn-danger btn-xs" onclick="batchMarkSelected('delete', false)">🗑 标没用(去清理)</button>
+                      <button class="btn btn-soft btn-xs" onclick="batchMarkSelected('pending', false)">↩️ 设回待定</button>
+                      <button class="btn btn-pink btn-xs" onclick="batchMarkFilteredPrompt()" title="把当前搜出来的所有视频（哪怕跨了好多页）一次标完">⚡ 当前筛选全部应用</button>
+                    </div>
+                  </div>
+                </div>
+              </details>
+            </div>
+
+            <!-- Top Pager + Hotkeys -->
+            <div class="pager" style="margin:0;">
+              <span class="hotkey-hint" style="font-size:11px;padding:3px 8px;">⌨️ <b>Space</b> 试看 · <b>A</b> 有用 · <b>D</b> 没用 · <b>1~9</b> 秒进分类 · <b>←/→</b> 切换</span>
+              <div class="btn-group">
+                <span id="pager-info">共 0 条</span>
+                <button class="btn btn-soft btn-xs" onclick="goToPage(1)">首页</button>
+                <button class="btn btn-soft btn-xs" onclick="turnPage(-1)">◀ 上一页</button>
+                <span id="pager-num">第 1 页</span>
+                <input id="jump-page-input-top" type="number" min="1" value="1" title="输入页码后回车或点跳转" onkeydown="if(event.key==='Enter') jumpToPage('top')" style="width:58px;padding:3px 6px;text-align:center;" />
+                <button class="btn btn-soft btn-xs" onclick="jumpToPage('top')">跳转</button>
+                <button class="btn btn-soft btn-xs" onclick="turnPage(1)">下一页 ▶</button>
+                <button class="btn btn-soft btn-xs" onclick="goToLastPage()">末页</button>
+              </div>
+            </div>
           </div>
-        </div>
-      </div>
 
-      <!-- Cards Grid -->
-      <div id="triage-grid" class="triage-grid"></div>
+          <!-- Cards Grid -->
+          <div id="triage-grid" class="triage-grid"></div>
 
-      <!-- Bottom Pager -->
-      <div class="glass-card pager" style="margin-top:14px;">
-        <span id="pager-info-bottom">共 0 条</span>
-        <div class="btn-group">
-          <button class="btn btn-soft btn-xs" onclick="goToPage(1)">首页</button>
-          <button class="btn btn-soft btn-xs" onclick="turnPage(-1)">◀ 上一页</button>
-          <input id="jump-page-input" type="number" min="1" value="1" title="输入页码后回车或点跳转" onkeydown="if(event.key==='Enter') jumpToPage('bottom')" style="width:68px;padding:4px 7px;text-align:center;" />
-          <button class="btn btn-soft btn-xs" onclick="jumpToPage('bottom')">跳转</button>
-          <button class="btn btn-soft btn-xs" onclick="turnPage(1)">下一页 ▶</button>
-          <button class="btn btn-soft btn-xs" onclick="goToLastPage()">末页</button>
+          <!-- Bottom Pager -->
+          <div class="glass-card pager" style="margin-top:4px;">
+            <span id="pager-info-bottom">共 0 条</span>
+            <div class="btn-group">
+              <button class="btn btn-soft btn-xs" onclick="goToPage(1)">首页</button>
+              <button class="btn btn-soft btn-xs" onclick="turnPage(-1)">◀ 上一页</button>
+              <input id="jump-page-input" type="number" min="1" value="1" title="输入页码后回车或点跳转" onkeydown="if(event.key==='Enter') jumpToPage('bottom')" style="width:62px;padding:3px 6px;text-align:center;" />
+              <button class="btn btn-soft btn-xs" onclick="jumpToPage('bottom')">跳转</button>
+              <button class="btn btn-soft btn-xs" onclick="turnPage(1)">下一页 ▶</button>
+              <button class="btn btn-soft btn-xs" onclick="goToLastPage()">末页</button>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -1602,6 +1837,15 @@
         </div>
       </div>
     </div>
+  </div>
+
+  <!-- Shared floating category picker popover (for dozens of folders) -->
+  <div id="cat-popover" onclick="event.stopPropagation()">
+    <div class="cat-popover-head">
+      <span>📁 点一下立即归入分类并移出当前待定</span>
+      <button type="button" class="btn btn-soft btn-xs" onclick="closeCardCatPopover()" style="padding:2px 7px;">关闭</button>
+    </div>
+    <div id="cat-popover-grid" class="cat-popover-grid"></div>
   </div>
 
   <div id="toast-wrap"></div>
@@ -2229,14 +2473,24 @@
           </div>`;
         }
 
+        const allCats = triageState.categories.length ? triageState.categories : ['整理归档'];
+        const quickCats = allCats.slice(0, 6);
+        const hasMoreCats = allCats.length > 6;
+        const catPillsHtml = quickCats.map((c) => {
+          const isAct = (it.decision === 'keep' && it.category === c) ? ' active' : '';
+          return `<button type="button" class="card-cat-pill${isAct}" data-cat="${esc(c)}" title="一键标有用并归入「${esc(c)}」" onclick="event.stopPropagation(); assignSingleCategory(${it.id}, this.dataset.cat)">${esc(c)}</button>`;
+        }).join('') + (hasMoreCats
+          ? `<button type="button" class="card-cat-pill more" title="展开全部 ${allCats.length} 个分类" onclick="event.stopPropagation(); openCardCatPopover(${it.id}, this)">更多(${allCats.length})▾</button>`
+          : '');
+
         return `
           <div class="v-card ${decCls} ${focusedCls}" data-idx="${idx}" data-id="${it.id}" data-cached="${hasVisual ? '1' : '0'}">
             <div class="v-actions">
-              <select class="card-cat-sel" data-id="${it.id}" data-cur="${esc(it.category || '')}" onchange="assignSingleCategory(${it.id}, this.value)">
-                ${catOptsBase}
-              </select>
-              <button class="btn btn-success" onclick="quickMarkSingle(${it.id}, 'keep')">有用</button>
-              <button class="btn btn-danger" onclick="quickMarkSingle(${it.id}, 'delete')">没用</button>
+              <div class="card-cat-pills">${catPillsHtml}</div>
+              <div class="card-decision-btns">
+                <button type="button" class="btn btn-success" onclick="event.stopPropagation(); quickMarkSingle(${it.id}, 'keep')" title="标有用（归入当前/默认分类）">有用</button>
+                <button type="button" class="btn btn-danger" onclick="event.stopPropagation(); quickMarkSingle(${it.id}, 'delete')" title="标没用（准备清理）">没用</button>
+              </div>
             </div>
             <div class="cover-wrap${hasVisual ? '' : ' no-cover'}" onclick="focusAndPreview(${idx}, ${it.id})">
               <input class="card-check" type="checkbox" ${checked} onclick="event.stopPropagation(); toggleSelectId(${it.id}, this.checked)" />
@@ -2259,11 +2513,6 @@
         `;
       }).join('');
 
-      // Sync dropdown values safely without HTML interpolation bugs
-      grid.querySelectorAll('.card-cat-sel').forEach((sel) => {
-        const val = sel.dataset.cur || '';
-        if (val) sel.value = val;
-      });
       attachThumbObserver(grid);
       prefetchNextPageCovers();
     }
@@ -2524,27 +2773,126 @@
       $('selected-count').textContent = String(triageState.selectedIds.size);
     }
 
+    let _catPopoverItemId = null;
+    function closeCardCatPopover() {
+      const pop = $('cat-popover');
+      if (pop) pop.classList.remove('open');
+      _catPopoverItemId = null;
+    }
+    function openCardCatPopover(itemId, anchorEl) {
+      const pop = $('cat-popover');
+      const gridEl = $('cat-popover-grid');
+      if (!pop || !gridEl) return;
+      _catPopoverItemId = itemId;
+      const item = triageState.items.find((x) => x.id === itemId);
+      const curCat = (item && item.decision === 'keep') ? (item.category || '') : '';
+      const allCats = triageState.categories.length ? triageState.categories : ['整理归档'];
+      gridEl.innerHTML = allCats.map((c) => {
+        const act = c === curCat ? ' active' : '';
+        return `<button type="button" class="cat-popover-btn${act}" data-cat="${esc(c)}" title="${esc(c)}" onclick="pickCardCatFromPopover(this.dataset.cat)">${esc(c)}</button>`;
+      }).join('');
+      pop.classList.add('open');
+      const r = anchorEl.getBoundingClientRect();
+      const pw = Math.min(440, window.innerWidth - 24);
+      const left = Math.max(12, Math.min(r.left, window.innerWidth - pw - 12));
+      const top = Math.max(12, Math.min(r.bottom + 6, window.innerHeight - 332));
+      pop.style.left = `${Math.round(left)}px`;
+      pop.style.top = `${Math.round(top)}px`;
+    }
+    function pickCardCatFromPopover(catName) {
+      const id = _catPopoverItemId;
+      closeCardCatPopover();
+      if (id != null) assignSingleCategory(id, catName);
+    }
+    document.addEventListener('click', (e) => {
+      const pop = $('cat-popover');
+      if (!pop || !pop.classList.contains('open')) return;
+      if (!pop.contains(e.target) && !e.target.closest('.card-cat-pill.more')) {
+        closeCardCatPopover();
+      }
+    });
+
+    function _bumpCounterEl(elId, delta) {
+      const el = $(elId);
+      if (!el) return;
+      const n = Math.max(0, (parseInt(el.textContent || '0', 10) || 0) + delta);
+      el.textContent = String(n);
+    }
+    function _applyLocalCardMark(id, decision, chosenCat) {
+      const idx = triageState.items.findIndex((x) => x.id === id);
+      const item = idx >= 0 ? triageState.items[idx] : null;
+      const oldDec = item ? item.decision : 'pending';
+      if (oldDec !== decision) {
+        if (oldDec === 'pending') _bumpCounterEl('st-pending', -1);
+        else if (oldDec === 'keep') _bumpCounterEl('st-keep', -1);
+        else if (oldDec === 'delete') { _bumpCounterEl('st-delete', -1); _bumpCounterEl('delete-btn-count', -1); }
+        if (decision === 'pending') _bumpCounterEl('st-pending', 1);
+        else if (decision === 'keep') _bumpCounterEl('st-keep', 1);
+        else if (decision === 'delete') { _bumpCounterEl('st-delete', 1); _bumpCounterEl('delete-btn-count', 1); }
+      }
+      if (item) {
+        item.decision = decision;
+        if (decision === 'keep' && chosenCat) item.category = chosenCat;
+        else if (decision !== 'keep') item.category = '';
+      }
+      triageState.selectedIds.delete(id);
+      if ($('selected-count')) $('selected-count').textContent = String(triageState.selectedIds.size);
+
+      // In 待决定 view: smoothly dismiss the card immediately without reloading the whole grid!
+      if (triageState.filterDecision === 'pending' && decision !== 'pending') {
+        const cardEl = document.querySelector(`.v-card[data-id="${id}"]`);
+        if (cardEl) {
+          cardEl.classList.add('removing');
+          setTimeout(() => { cardEl.remove(); }, 165);
+        }
+        if (idx >= 0) triageState.items.splice(idx, 1);
+        triageState.total = Math.max(0, (triageState.total || 0) - 1);
+        renderPagers();
+        toast(decision === 'keep' ? `✅ 已归入「${chosenCat}」` : '🗑 已标为没用（待清理）', 'ok');
+        if (triageState.items.length === 0) {
+          setTimeout(() => loadTriageItems(), 180);
+        }
+        return true;
+      }
+      toast(decision === 'keep' ? `✅ 已归入「${chosenCat}」` : (decision === 'delete' ? '🗑 已标为没用' : '↩️ 已设回待定'), 'ok');
+      return false;
+    }
+
     async function assignSingleCategory(id, catName) {
       const cat = catName || ($('batch-cat-select').value || '整理归档');
-      await api('/api/triage/mark', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids: [id], decision: 'keep', category: cat }),
-      });
-      loadTriageItems();
+      closeCardCatPopover();
+      const dismissed = _applyLocalCardMark(id, 'keep', cat);
+      try {
+        await api('/api/triage/mark', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ids: [id], decision: 'keep', category: cat }),
+        });
+        if (!dismissed) loadTriageItems();
+      } catch (e) {
+        toast(`保存失败：${e.message}`, 'err');
+        loadTriageItems();
+      }
     }
 
     async function quickMarkSingle(id, decision) {
-      const cardCatSel = document.querySelector(`.card-cat-sel[data-id="${id}"]`);
+      closeCardCatPopover();
+      const item = triageState.items.find((x) => x.id === id);
       const chosenCat = decision === 'keep'
-        ? ((cardCatSel && cardCatSel.value) || $('batch-cat-select').value || '整理归档')
+        ? ((item && item.category) || $('batch-cat-select').value || '整理归档')
         : '';
-      await api('/api/triage/mark', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids: [id], decision, category: chosenCat }),
-      });
-      loadTriageItems();
+      const dismissed = _applyLocalCardMark(id, decision, chosenCat);
+      try {
+        await api('/api/triage/mark', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ids: [id], decision, category: chosenCat }),
+        });
+        if (!dismissed) loadTriageItems();
+      } catch (e) {
+        toast(`保存失败：${e.message}`, 'err');
+        loadTriageItems();
+      }
     }
 
     async function batchMarkSelected(decision, applyToFiltered = false) {
