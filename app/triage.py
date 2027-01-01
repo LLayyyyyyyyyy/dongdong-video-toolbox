@@ -30,13 +30,20 @@ from app.cover_cache import (
 )
 
 ALLOWED_MEDIA_HOST_HINTS = (
+    "douyin.com",
     "douyinpic.com",
     "byteimg.com",
     "pstatp.com",
     "iesdouyin.com",
     "douyinvod.com",
     "bytevod.com",
+    "bytevcloud.com",
+    "bytedcdn.com",
+    "bytetcdn.com",
     "douyinstatic.com",
+    "ibytedtos.com",
+    "zjcdn.com",
+    "volccdn.com",
     "snssdk.com",
     "amemv.com",
     "hdslb.com",
@@ -819,7 +826,9 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
         req = urllib.request.Request(url, headers=headers)
         try:
             resp = _open_cdn_resilient(req, timeout=15)
-            ctype = resp.headers.get("Content-Type") or "video/mp4"
+            ctype = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            if not ctype or ctype == "application/octet-stream":
+                ctype = "video/mp4"
             out_hdrs: Dict[str, str] = {"Accept-Ranges": "bytes"}
             for hk in ("Content-Length", "Content-Range"):
                 if resp.headers.get(hk):
@@ -1156,7 +1165,7 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
                     }
                 if live.get("video_candidates"):
                     stream_raw = live["video_candidates"][0].get("url") or ""
-                    meta["video_candidates"] = live["video_candidates"][:3]
+                    meta["video_candidates"] = live["video_candidates"][:5]
                     with db_lock, get_conn() as conn:
                         conn.execute(
                             """
@@ -1182,9 +1191,19 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
                 detail="暂无法获取该作品预览地址（可能是网络环境波动、抖音风控限流，或原作品已被删除/私密）",
             )
 
+        raw_urls: List[str] = []
+        for c in (meta.get("video_candidates") or []):
+            cu = str((c or {}).get("url") or "").strip()
+            if cu and cu not in raw_urls:
+                raw_urls.append(cu)
+        if stream_raw and stream_raw not in raw_urls:
+            raw_urls.insert(0, stream_raw)
+        proxied_urls = [f"/api/triage/proxy-media?url={urllib.parse.quote(u, safe='')}" for u in raw_urls[:5]]
+
         return {
             "kind": "video",
-            "stream_url": f"/api/triage/proxy-media?url={urllib.parse.quote(stream_raw, safe='')}",
+            "stream_url": proxied_urls[0],
+            "stream_urls": proxied_urls,
             "title": it["title"],
             "author": it["author"],
             "url": it["url"],

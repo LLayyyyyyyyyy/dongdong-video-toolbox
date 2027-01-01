@@ -158,32 +158,46 @@ def _normalize_aweme_item(aw: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     candidates: List[Dict[str, Any]] = []
     seen_heights = set()
     if not is_note:
+        seen_urls = set()
         for br in (video.get("bit_rate") or []):
             if not isinstance(br, dict):
                 continue
-            if br.get("is_bytevc2") or "bytevc2" in str(br.get("gear_name") or "").lower():
+            gname = str(br.get("gear_name") or "").lower()
+            if br.get("is_bytevc2") or "bytevc2" in gname:
                 continue
+            is_hevc = bool(br.get("is_bytevc1") or br.get("is_h265") or "bytevc1" in gname or "h265" in gname or "hevc" in gname)
             pa = br.get("play_addr") or {}
             ulist = pa.get("url_list") or []
             h = _to_int(pa.get("height"), 720)
-            if ulist and isinstance(ulist[0], str) and ulist[0].startswith(("http://", "https://")) and h not in seen_heights:
-                seen_heights.add(h)
-                candidates.append({
-                    "format_id": f"dy_{h}",
-                    "height": h,
-                    "url": ulist[0].replace("playwm", "play"),
-                })
-        if not candidates:
-            play_addr = video.get("play_addr") or {}
-            for u in (play_addr.get("url_list") or []):
-                if u and isinstance(u, str) and u.startswith(("http://", "https://")):
+            for raw_u in ulist:
+                if raw_u and isinstance(raw_u, str) and raw_u.startswith(("http://", "https://")):
+                    u_clean = raw_u.replace("playwm", "play")
+                    if u_clean in seen_urls or (h, is_hevc) in seen_heights:
+                        continue
+                    seen_urls.add(u_clean)
+                    seen_heights.add((h, is_hevc))
+                    candidates.append({
+                        "format_id": f"dy_{h}_{'h265' if is_hevc else 'h264'}",
+                        "height": h,
+                        "is_h265": is_hevc,
+                        "url": u_clean,
+                    })
+                    break
+        play_addr = video.get("play_addr") or {}
+        for u in (play_addr.get("url_list") or []):
+            if u and isinstance(u, str) and u.startswith(("http://", "https://")):
+                u_clean = u.replace("playwm", "play")
+                if u_clean not in seen_urls:
+                    seen_urls.add(u_clean)
                     candidates.append({
                         "format_id": "dy_best",
                         "height": _to_int(video.get("height"), 720),
-                        "url": u.replace("playwm", "play"),
+                        "is_h265": False,
+                        "url": u_clean,
                     })
                     break
-        candidates.sort(key=lambda c: _to_int(c.get("height")), reverse=True)
+        # Browser <video> compatibility first (H.264 before H.265), then highest resolution
+        candidates.sort(key=lambda c: (1 if c.get("is_h265") else 0, -_to_int(c.get("height"))))
 
     music = aw.get("music") or {}
     audio_list = _pick_urls(music.get("play_url")) if isinstance(music, dict) else []
@@ -284,10 +298,12 @@ _DOUYIN_HARVEST_JS = r"""
         origin_cover: slimUrlObj(v.origin_cover),
         dynamic_cover: slimUrlObj(v.dynamic_cover),
         play_addr: slimUrlObj(v.play_addr),
-        bit_rate: Array.isArray(v.bit_rate) ? v.bit_rate.slice(0, 4).map((b) => ({
+        bit_rate: Array.isArray(v.bit_rate) ? v.bit_rate.slice(0, 8).map((b) => ({
           is_bytevc2: !!(b && b.is_bytevc2),
+          is_bytevc1: !!(b && (b.is_bytevc1 || b.is_h265)),
+          is_h265: !!(b && (b.is_h265 || b.is_bytevc1)),
           gear_name: String((b && b.gear_name) || ""),
-          play_addr: b && b.play_addr ? { height: b.play_addr.height || 0, url_list: Array.isArray(b.play_addr.url_list) ? b.play_addr.url_list.slice(0, 2) : [] } : null,
+          play_addr: b && b.play_addr ? { height: b.play_addr.height || 0, url_list: Array.isArray(b.play_addr.url_list) ? b.play_addr.url_list.slice(0, 3) : [] } : null,
         })) : [],
       } : {},
       music: aw.music && aw.music.play_url ? { play_url: slimUrlObj(aw.music.play_url) } : {},
