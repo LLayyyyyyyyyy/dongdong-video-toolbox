@@ -715,9 +715,9 @@ class DouyinCDPManager:
                         proc.terminate()
                 except Exception:
                     pass
-                # exit=21 is Chromium RESULT_CODE_PROFILE_IN_USE -> auto-clean ONLY our own profile orphans & retry once!
-                if rc == 21 and not _retried:
-                    self._log_diag("Got exit=21 (profile in use); auto-cleaning orphaned douyin_profile processes and retrying once")
+                # exit=21 (profile in use) or exit=0 (handed off to an existing non-CDP instance) -> auto-clean ONLY our own profile orphans & retry once!
+                if rc in (0, 21) and not _retried:
+                    self._log_diag(f"Got exit={rc} (profile busy/handoff); auto-cleaning orphaned douyin_profile processes and retrying once")
                     self._kill_profile_orphans()
                     time.sleep(0.6)
                     return self._launch_locked(headless=headless, url=url, _retried=True)
