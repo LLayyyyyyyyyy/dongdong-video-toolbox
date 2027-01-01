@@ -59,7 +59,7 @@
     .shell {
       position: relative;
       z-index: 2;
-      max-width: 1260px;
+      max-width: 1440px;
       margin: 0 auto;
       padding: 16px 18px 56px;
     }
@@ -447,18 +447,18 @@
       background: #ef4444;
     }
 
-    /* Video Card Grid (v2.6.2 Large Card Default + Density Switch) */
+    /* Video Card Grid (v2.8.1 Right-Side Action Panel + Density Switch) */
     .triage-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(480px, 1fr));
       gap: 16px;
     }
     .triage-grid.density-normal {
-      grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
       gap: 14px;
     }
     .triage-grid.density-compact {
-      grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
       gap: 10px;
     }
     .v-card {
@@ -466,9 +466,16 @@
       border: 2px solid rgba(226,232,240,0.9);
       border-radius: 16px;
       overflow: hidden;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 156px;
+      transition: transform 0.14s, border-color 0.14s, box-shadow 0.14s;
+    }
+    .triage-grid.density-normal .v-card { grid-template-columns: minmax(0, 1fr) 140px; }
+    .triage-grid.density-compact .v-card { grid-template-columns: minmax(0, 1fr) 124px; }
+    .v-card-main {
+      min-width: 0;
       display: flex;
       flex-direction: column;
-      transition: transform 0.14s, border-color 0.14s, box-shadow 0.14s;
     }
     .v-card:hover { transform: translateY(-2px); box-shadow: 0 10px 26px rgba(31,41,85,0.12); }
     .v-card.focused { border-color: #a855f7; box-shadow: 0 0 0 3px rgba(168,85,247,0.22); }
@@ -682,15 +689,15 @@
 
     .v-actions {
       display: flex;
-      gap: 6px;
-      align-items: center;
-      padding: 8px 10px;
+      flex-direction: column;
+      gap: 8px;
+      align-items: stretch;
+      padding: 10px 9px;
       background: rgba(248, 250, 252, 0.96);
-      border-bottom: 1px solid rgba(226, 232, 240, 0.9);
-      flex-wrap: wrap;
+      border-left: 1px solid rgba(226, 232, 240, 0.9);
     }
     .v-actions select {
-      flex: 1;
+      width: 100%;
       min-width: 0;
       padding: 7px 8px;
       font-size: 13px;
@@ -700,11 +707,14 @@
       background: #fff;
     }
     .v-actions .btn {
-      padding: 6px 10px;
-      font-size: 12px;
+      padding: 9px 6px;
+      font-size: 13px;
       font-weight: 800;
-      border-radius: 8px;
+      border-radius: 9px;
+      line-height: 1.2;
     }
+    .triage-grid.density-compact .v-actions { padding: 8px 6px; gap: 6px; }
+    .triage-grid.density-compact .v-actions .btn { padding: 7px 4px; font-size: 12px; }
     .v-card.removing {
       opacity: 0 !important;
       transform: scale(0.92) translateY(-6px) !important;
@@ -713,27 +723,29 @@
     }
     .card-cat-pills {
       display: flex;
-      flex-wrap: wrap;
-      gap: 4px;
+      flex-direction: column;
+      gap: 5px;
       flex: 1;
       min-width: 0;
-      align-items: center;
+      align-items: stretch;
     }
     .card-cat-pill {
       border: 1px solid rgba(203, 213, 225, 0.95);
       background: #fff;
       color: #334155;
-      border-radius: 7px;
-      padding: 4px 8px;
-      font-size: 11px;
+      border-radius: 8px;
+      padding: 6px 9px;
+      font-size: 12px;
       font-weight: 700;
+      text-align: left;
       cursor: pointer;
-      max-width: 96px;
+      width: 100%;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
       transition: all 0.12s;
     }
+    .triage-grid.density-compact .card-cat-pill { padding: 5px 7px; font-size: 11px; }
     .card-cat-pill:hover {
       border-color: var(--accent);
       color: var(--accent);
@@ -749,12 +761,14 @@
       color: #6366f1;
       border-color: rgba(99, 102, 241, 0.45);
       background: rgba(99, 102, 241, 0.05);
+      text-align: center;
     }
     .card-decision-btns {
-      display: flex;
-      gap: 4px;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      width: 100%;
       flex-shrink: 0;
-      margin-left: auto;
     }
 
     /* v2.8.0 Clean Left Sidebar + Right Card Workspace */
@@ -1253,7 +1267,7 @@
     <div class="splash-card">
       <img class="splash-avatar" src="/static/assets/app_icon.png" alt="东东看板娘" />
       <div class="splash-title">东东视频下载工具箱</div>
-      <div class="splash-ver">v2.8.0 极速交互版</div>
+      <div class="splash-ver">v2.8.1 极速交互版</div>
       <div class="splash-bar"><div class="splash-bar-fill"></div></div>
       <div class="splash-tip">正在唤醒可爱小助手…（点击任意处跳过）</div>
     </div>
@@ -1268,7 +1282,7 @@
       <div class="brand">
         <img class="brand-icon" src="/static/assets/app_icon.png" alt="东东图标" />
         <div>
-          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.8.0 极速交互版</span></h1>
+          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.8.1 极速交互版</span></h1>
         </div>
       </div>
 
@@ -2342,7 +2356,7 @@
       const shelf = $('cat-shelf');
       const curCat = triageState.filterCategory;
       const counts = triageState.category_counts || {};
-      let html = `<span style="font-size:12px;font-weight:700;color:var(--muted);">📁 归档分类：</span>`;
+      let html = '';
       html += `<span class="cat-chip ${curCat === '' ? 'active' : ''}" onclick="setCategoryFilter('')">全部分类</span>`;
       html += `<span class="cat-chip ${curCat === '__unset__' ? 'active' : ''}" onclick="setCategoryFilter('__unset__')">未分文件夹 (${counts['未分类'] || 0})</span>`;
       triageState.categories.forEach((c) => {
@@ -2474,8 +2488,8 @@
         }
 
         const allCats = triageState.categories.length ? triageState.categories : ['整理归档'];
-        const quickCats = allCats.slice(0, 6);
-        const hasMoreCats = allCats.length > 6;
+        const quickCats = allCats.slice(0, 8);
+        const hasMoreCats = allCats.length > 8;
         const catPillsHtml = quickCats.map((c) => {
           const isAct = (it.decision === 'keep' && it.category === c) ? ' active' : '';
           return `<button type="button" class="card-cat-pill${isAct}" data-cat="${esc(c)}" title="一键标有用并归入「${esc(c)}」" onclick="event.stopPropagation(); assignSingleCategory(${it.id}, this.dataset.cat)">${esc(c)}</button>`;
@@ -2485,29 +2499,31 @@
 
         return `
           <div class="v-card ${decCls} ${focusedCls}" data-idx="${idx}" data-id="${it.id}" data-cached="${hasVisual ? '1' : '0'}">
+            <div class="v-card-main">
+              <div class="cover-wrap${hasVisual ? '' : ' no-cover'}" onclick="focusAndPreview(${idx}, ${it.id})">
+                <input class="card-check" type="checkbox" ${checked} onclick="event.stopPropagation(); toggleSelectId(${it.id}, this.checked)" />
+                ${mediaHtml}
+                <span class="status-ribbon ${esc(it.decision)}">${esc(decLabel)}</span>
+                <span class="dur-badge">${esc(durStr)}</span>
+                ${localFrames.length >= 2 ? '' : `<button type="button" class="mini-badge" style="position:absolute;left:8px;bottom:8px;z-index:4;border:0;cursor:pointer;background:rgba(15,23,42,0.72);color:#fff;padding:3px 7px;" onclick="event.stopPropagation(); loadSingleCardThumbs(${it.id}, this.closest('.v-card'), this)" title="按需读取开头/中间/结尾3帧预览">🎞 3帧</button>`}
+                ${hasVisual ? `<div class="play-hover"><div class="play-circle">▶</div></div>` : ''}
+              </div>
+              <div class="v-body">
+                <div class="v-title" title="${esc(it.title)}" onclick="focusAndPreview(${idx}, ${it.id})">${esc(it.title || '（无标题作品）')}</div>
+                <div class="v-meta">
+                  <span class="v-author" title="${esc(it.author)} ${esc(it.author_id || '')}">@${esc(it.author || '未知作者')}${it.author_id ? ' · ' + esc(it.author_id) : ''}</span>
+                  <span>♥ ${fmtCount(it.digg_count)}${pubDate ? ' · ' + pubDate : ''}</span>
+                </div>
+                ${tagsArr.length ? `<div class="v-tags">${tagsArr.map((t) => `<span class="v-tag">${esc(t)}</span>`).join('')}</div>` : ''}
+                ${statusBadges ? `<div class="v-state-line">${statusBadges}</div>` : `<div class="v-state-line"><span class="mini-badge">${esc(it.source_name || '我的喜欢')}</span></div>`}
+              </div>
+            </div>
             <div class="v-actions">
-              <div class="card-cat-pills">${catPillsHtml}</div>
               <div class="card-decision-btns">
                 <button type="button" class="btn btn-success" onclick="event.stopPropagation(); quickMarkSingle(${it.id}, 'keep')" title="标有用（归入当前/默认分类）">有用</button>
                 <button type="button" class="btn btn-danger" onclick="event.stopPropagation(); quickMarkSingle(${it.id}, 'delete')" title="标没用（准备清理）">没用</button>
               </div>
-            </div>
-            <div class="cover-wrap${hasVisual ? '' : ' no-cover'}" onclick="focusAndPreview(${idx}, ${it.id})">
-              <input class="card-check" type="checkbox" ${checked} onclick="event.stopPropagation(); toggleSelectId(${it.id}, this.checked)" />
-              ${mediaHtml}
-              <span class="status-ribbon ${esc(it.decision)}">${esc(decLabel)}</span>
-              <span class="dur-badge">${esc(durStr)}</span>
-              ${localFrames.length >= 2 ? '' : `<button type="button" class="mini-badge" style="position:absolute;left:8px;bottom:8px;z-index:4;border:0;cursor:pointer;background:rgba(15,23,42,0.72);color:#fff;padding:3px 7px;" onclick="event.stopPropagation(); loadSingleCardThumbs(${it.id}, this.closest('.v-card'), this)" title="按需读取开头/中间/结尾3帧预览">🎞 3帧</button>`}
-              ${hasVisual ? `<div class="play-hover"><div class="play-circle">▶</div></div>` : ''}
-            </div>
-            <div class="v-body">
-              <div class="v-title" title="${esc(it.title)}" onclick="focusAndPreview(${idx}, ${it.id})">${esc(it.title || '（无标题作品）')}</div>
-              <div class="v-meta">
-                <span class="v-author" title="${esc(it.author)} ${esc(it.author_id || '')}">@${esc(it.author || '未知作者')}${it.author_id ? ' · ' + esc(it.author_id) : ''}</span>
-                <span>♥ ${fmtCount(it.digg_count)}${pubDate ? ' · ' + pubDate : ''}</span>
-              </div>
-              ${tagsArr.length ? `<div class="v-tags">${tagsArr.map((t) => `<span class="v-tag">${esc(t)}</span>`).join('')}</div>` : ''}
-              ${statusBadges ? `<div class="v-state-line">${statusBadges}</div>` : `<div class="v-state-line"><span class="mini-badge">${esc(it.source_name || '我的喜欢')}</span></div>`}
+              <div class="card-cat-pills">${catPillsHtml}</div>
             </div>
           </div>
         `;
