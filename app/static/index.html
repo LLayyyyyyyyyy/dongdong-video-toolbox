@@ -1267,7 +1267,7 @@
     <div class="splash-card">
       <img class="splash-avatar" src="/static/assets/app_icon.png" alt="东东看板娘" />
       <div class="splash-title">东东视频下载工具箱</div>
-      <div class="splash-ver">v2.8.1 极速交互版</div>
+      <div class="splash-ver">v2.8.2 极速交互版</div>
       <div class="splash-bar"><div class="splash-bar-fill"></div></div>
       <div class="splash-tip">正在唤醒可爱小助手…（点击任意处跳过）</div>
     </div>
@@ -1282,7 +1282,7 @@
       <div class="brand">
         <img class="brand-icon" src="/static/assets/app_icon.png" alt="东东图标" />
         <div>
-          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.8.1 极速交互版</span></h1>
+          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.8.2 极速交互版</span></h1>
         </div>
       </div>
 
@@ -2985,7 +2985,21 @@
       await openPreviewModal(itemId);
     }
 
-    async function openPreviewModal(itemId) {
+    let previewAbortCtrl = null;
+    let previewReqSeq = 0;
+
+    async function openPreviewModal(itemId, forceRefresh = false) {
+      if (previewAbortCtrl) {
+        try { previewAbortCtrl.abort(); } catch {}
+        previewAbortCtrl = null;
+      }
+      const reqSeq = ++previewReqSeq;
+      const ctrl = new AbortController();
+      previewAbortCtrl = ctrl;
+      const timer = setTimeout(() => {
+        try { ctrl.abort('timeout'); } catch {}
+      }, 18000);
+
       previewCurrentId = itemId;
       const item = triageState.items.find((x) => x.id === itemId);
       $('pv-title').textContent = (item && item.title) ? item.title : '作品预览';
@@ -2994,11 +3008,12 @@
       $('pv-meta').innerHTML = item
         ? `<span>博主：<b>@${esc(item.author)}</b></span><span>来源：${esc(item.source_name || '')}</span><span>点赞：♥ ${fmtCount(item.digg_count)}</span>`
         : '';
-      $('pv-media-box').innerHTML = `<div style="padding:36px;text-align:center;color:var(--muted);">⏳ 正在高速解析高清预览流...</div>`;
+      $('pv-media-box').innerHTML = `<div style="padding:36px;text-align:center;color:var(--muted);">⏳ ${forceRefresh ? '播放地址已过期，正在重新获取最新高清流...' : '正在高速解析高清预览流...'}</div>`;
       openModal('preview-modal');
 
       try {
-        const res = await api(`/api/triage/preview-stream?item_id=${itemId}`);
+        const res = await api(`/api/triage/preview-stream?item_id=${itemId}${forceRefresh ? '&refresh=1' : ''}`, { signal: ctrl.signal });
+        if (reqSeq !== previewReqSeq) return;
         if (item && res.author && res.author !== '未知作者') {
           $('pv-meta').innerHTML = `<span>博主：<b>@${esc(res.author)}</b></span><span>来源：${esc(item.source_name || '')}</span><span>点赞：♥ ${fmtCount(item.digg_count)}</span>`;
         }
@@ -3008,23 +3023,53 @@
             `<div class="note-gallery">${res.images.map((u) => `<img src="${esc(u)}" />`).join('')}</div>`;
         } else {
           $('pv-media-box').innerHTML = `<video class="preview-player" controls autoplay playsinline src="${esc(res.stream_url)}"></video>`;
+          const vEl = $('pv-media-box').querySelector('video');
+          if (vEl) {
+            vEl.onerror = () => {
+              if (reqSeq !== previewReqSeq) return;
+              if (!forceRefresh) {
+                openPreviewModal(itemId, true);
+              } else {
+                $('pv-media-box').innerHTML = `<div style="padding:24px;text-align:center;">
+                  <div style="color:#e11d48;font-weight:700;margin-bottom:8px;">视频播放流加载失败（CDN 地址可能已失效或被拦截）</div>
+                  <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+                    <button type="button" class="btn btn-soft btn-sm" onclick="openPreviewModal(${itemId}, true)">🔄 重新获取</button>
+                    <button type="button" class="btn btn-soft btn-sm" onclick="closePreviewModal(); openDouyinLogin()">📱 检查抖音登录</button>
+                  </div>
+                </div>`;
+              }
+            };
+          }
         }
       } catch (e) {
-        const msg = String((e && e.message) || '暂无法读取预览');
+        if (reqSeq !== previewReqSeq) return;
+        const isAbort = e && (e.name === 'AbortError' || String(e).includes('abort'));
+        if (isAbort && ctrl.signal.reason !== 'timeout') return;
+        const msg = (isAbort && ctrl.signal.reason === 'timeout')
+          ? '预览解析超时（18秒未响应），可能是本地抖音引擎正忙或网络波动'
+          : String((e && e.message) || '暂无法读取预览');
         const needsLogin = /登录|风控|限流|无响应|超时|Cookie|code=8/i.test(msg);
         $('pv-media-box').innerHTML = `<div style="padding:24px;text-align:center;">
           <div style="color:#e11d48;font-weight:700;margin-bottom:8px;">${esc(msg)}</div>
           <div style="font-size:12px;color:var(--muted);margin-bottom:14px;">${needsLogin ? '提示：当前可能未登录抖音或会话过期。建议先打开抖音登录，或一键全量补全封面与播放信息后再预览。' : '提示：可先尝试一键补全封面与播放信息；若确认为已删除/私密作品，可直接点击下方「🗑 没用去清理」。'}</div>
           <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
-            <button type="button" class="btn btn-soft btn-sm" onclick="openPreviewModal(${itemId})">🔄 重试读取</button>
+            <button type="button" class="btn btn-soft btn-sm" onclick="openPreviewModal(${itemId}, true)">🔄 重试读取</button>
             <button type="button" class="btn btn-pink btn-sm" onclick="closePreviewModal(); quickStartBackfillAll()">⚡ 一键补全封面</button>
             <button type="button" class="btn btn-soft btn-sm" onclick="closePreviewModal(); openDouyinLogin()">📱 打开抖音登录</button>
           </div>
         </div>`;
+      } finally {
+        clearTimeout(timer);
+        if (previewAbortCtrl === ctrl) previewAbortCtrl = null;
       }
     }
 
     function closePreviewModal() {
+      previewReqSeq++;
+      if (previewAbortCtrl) {
+        try { previewAbortCtrl.abort(); } catch {}
+        previewAbortCtrl = null;
+      }
       const box = $('pv-media-box');
       if (box) box.innerHTML = '';
       previewCurrentId = null;

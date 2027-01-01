@@ -1,5 +1,7 @@
+import base64
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -428,10 +430,16 @@ _DOUYIN_HARVEST_JS = r"""
         const tok = this.getResponseHeader && this.getResponseHeader("x-secsdk-csrf-token");
         if (tok) window.__ddCsrf = tok;
         if (kind && !kind.startsWith("action_")) {
-          const t = this.responseText || "";
           let parsed = null;
-          try { parsed = parseBig(t); } catch {}
-          captureJson(kind, parsed, this.status, t.length, this.__ddUrl || "");
+          let byteLen = 0;
+          if (this.responseType === "json" && this.response && typeof this.response === "object") {
+            parsed = this.response;
+          } else {
+            const t = this.responseText || "";
+            byteLen = t.length;
+            try { parsed = parseBig(t); } catch {}
+          }
+          captureJson(kind, parsed, this.status, byteLen, this.__ddUrl || "");
         }
       } catch {}
     });
@@ -1218,7 +1226,7 @@ class DouyinCDPManager:
         """
         raw = None
         try:
-            raw = self.eval_js(js, timeout=min(timeout, 8.0))
+            raw = self.eval_js(js, timeout=min(timeout, 3.0))
         except Exception:
             raw = None
         if isinstance(raw, dict):
@@ -1232,7 +1240,7 @@ class DouyinCDPManager:
                     "error": str(raw.get("error") or ""),
                 }
         # Manual fetch() often returns empty body without a_bogus; load real video page in a temporary tab
-        tab_res = self.fetch_detail_via_tab(vid, timeout=max(8.0, min(timeout, 12.0)))
+        tab_res = self.fetch_detail_via_tab(vid, timeout=max(6.0, min(timeout, 11.0)))
         if tab_res is not None:
             return tab_res
         if isinstance(raw, dict):
@@ -1244,8 +1252,23 @@ class DouyinCDPManager:
             }
         return None
 
+    def _parse_detail_payload(self, vid: str, j: Any) -> Optional[Dict[str, Any]]:
+        if not isinstance(j, dict):
+            return None
+        sc = _to_int(j.get("status_code"), 0)
+        if isinstance(j.get("aweme_detail"), dict):
+            return _normalize_aweme_item(j["aweme_detail"])
+        fd = j.get("filter_detail")
+        if isinstance(fd, dict) and fd.get("filter_reason"):
+            return {"video_id": vid, "deleted": True, "risk": False, "error": f"原作品已失效或设为私密（{fd.get('filter_reason')}）"}
+        if sc in (8, 2154, 10000, 3002060, 2096):
+            return {"video_id": vid, "deleted": False, "risk": True, "error": f"抖音风控或登录态异常 (code={sc})"}
+        if sc in (2, 10200, 2053):
+            return {"video_id": vid, "deleted": True, "risk": False, "error": f"原作品已删除或设为私密 (code={sc})"}
+        return None
+
     def fetch_detail_via_tab(self, video_id: str, timeout: float = 11.0, page_base_url: str = "") -> Optional[Dict[str, Any]]:
-        """Open a temporary CDP tab so Douyin's own JS signs /aweme/detail/, capture the payload, then close the tab."""
+        """Open a temporary CDP tab so Douyin's own JS signs /aweme/detail/, capture via CDP Network + JS hook, then close the tab."""
         vid = str(video_id or "").strip()
         if not vid or ws_connect is None:
             return None
@@ -1256,6 +1279,7 @@ class DouyinCDPManager:
         target_url = f"{page_base_url.rstrip('/')}/video/{vid}" if page_base_url else f"https://www.douyin.com/video/{vid}"
         tab_id = ""
         ws_url = ""
+        locked = False
         try:
             req = urllib.request.Request(f"http://127.0.0.1:{port}/json/new?about:blank", method="PUT")
             with _LOCAL_OPENER.open(req, timeout=4.0) as resp:
@@ -1264,66 +1288,150 @@ class DouyinCDPManager:
             ws_url = str(info.get("webSocketDebuggerUrl") or "")
             if not ws_url:
                 return None
-            with self._cdp_lock:
-                with _open_ws(ws_url, open_timeout=4.0, close_timeout=2.0, max_size=16 * 1024 * 1024) as ws:
-                    def _call(method: str, params: Optional[Dict[str, Any]] = None, wait_s: float = 3.0) -> Any:
-                        self._msg_id += 1
-                        rid = self._msg_id
-                        ws.send(json.dumps({"id": rid, "method": method, "params": params or {}}))
-                        dl = time.time() + wait_s
-                        while time.time() < dl:
-                            raw_m = ws.recv(timeout=max(0.3, dl - time.time()))
-                            msg = json.loads(raw_m)
-                            if msg.get("id") == rid:
-                                return msg.get("result")
-                        return None
+            locked = self._cdp_lock.acquire(timeout=4.0)
+            if not locked:
+                self._log_diag(f"fetch_detail_via_tab lock busy vid={vid}")
+                return {"video_id": vid, "deleted": False, "risk": False, "error": "本地抖音引擎正忙（可能正在执行批量清理），请稍后重试"}
+            detail_req_ids: List[str] = []
+            checked_req_ids: set = set()
+            with _open_ws(ws_url, open_timeout=4.0, close_timeout=2.0, max_size=16 * 1024 * 1024) as ws:
+                def _handle_event(msg: Dict[str, Any]) -> None:
+                    if msg.get("method") == "Network.responseReceived":
+                        params = msg.get("params") or {}
+                        r_url = str(((params.get("response") or {}).get("url") or "")).lower()
+                        rid_ev = str(params.get("requestId") or "")
+                        if rid_ev and "/aweme/v1/web/aweme/detail" in r_url:
+                            detail_req_ids.append(rid_ev)
 
-                    _call("Page.enable", {}, 2.5)
-                    _call("Page.addScriptToEvaluateOnNewDocument", {"source": _DOUYIN_HARVEST_JS}, 2.5)
-                    _call("Page.navigate", {"url": target_url}, 5.0)
-                    deadline = time.time() + max(4.0, timeout)
-                    while time.time() < deadline:
-                        time.sleep(0.35)
-                        ev = _call(
-                            "Runtime.evaluate",
-                            {
-                                "expression": "window.__ddCapturedDetail || null",
-                                "returnByValue": True,
-                            },
-                            2.5,
-                        )
-                        val = ((ev or {}).get("result") or {}).get("value") if isinstance(ev, dict) else None
-                        if isinstance(val, dict):
-                            if val.get("ok") and isinstance(val.get("detail"), dict):
-                                norm = _normalize_aweme_item(val["detail"])
-                                if norm:
-                                    return norm
-                            if val.get("deleted") or val.get("risk"):
-                                return {
-                                    "video_id": vid,
-                                    "deleted": bool(val.get("deleted")),
-                                    "risk": bool(val.get("risk")),
-                                    "error": str(val.get("error") or ""),
-                                }
-                    # Last-resort DOM fallback: grab <video> src if Douyin rendered directly via SSR
-                    dom_ev = _call(
+                def _call(method: str, params: Optional[Dict[str, Any]] = None, wait_s: float = 3.0) -> Any:
+                    self._msg_id += 1
+                    rid = self._msg_id
+                    ws.send(json.dumps({"id": rid, "method": method, "params": params or {}}))
+                    dl = time.time() + wait_s
+                    while time.time() < dl:
+                        raw_m = ws.recv(timeout=max(0.25, dl - time.time()))
+                        msg = json.loads(raw_m)
+                        if msg.get("id") == rid:
+                            return msg.get("result")
+                        _handle_event(msg)
+                    return None
+
+                def _drain_events() -> None:
+                    dl = time.time() + 0.08
+                    while time.time() < dl:
+                        try:
+                            raw_m = ws.recv(timeout=0.05)
+                            msg = json.loads(raw_m)
+                            _handle_event(msg)
+                        except Exception:
+                            break
+
+                _call("Network.enable", {"maxResourceBufferSize": 8 * 1024 * 1024}, 2.0)
+                _call("Page.enable", {}, 2.5)
+                _call("Page.addScriptToEvaluateOnNewDocument", {"source": _DOUYIN_HARVEST_JS}, 2.5)
+                _call("Page.navigate", {"url": target_url}, 5.0)
+                deadline = time.time() + max(4.0, timeout)
+                while time.time() < deadline:
+                    time.sleep(0.25)
+                    _drain_events()
+                    # 1. Direct CDP Network response capture (works for fetch/XHR/json/ServiceWorker)
+                    while detail_req_ids:
+                        req_id_cap = detail_req_ids.pop(0)
+                        if req_id_cap in checked_req_ids:
+                            continue
+                        checked_req_ids.add(req_id_cap)
+                        body_res = _call("Network.getResponseBody", {"requestId": req_id_cap}, 2.0)
+                        if isinstance(body_res, dict) and body_res.get("body"):
+                            raw_body = body_res["body"]
+                            if body_res.get("base64Encoded"):
+                                try:
+                                    raw_body = base64.b64decode(raw_body).decode("utf-8", errors="replace")
+                                except Exception:
+                                    raw_body = ""
+                            if raw_body:
+                                try:
+                                    j_net = json.loads(raw_body)
+                                except Exception:
+                                    j_net = None
+                                parsed_net = self._parse_detail_payload(vid, j_net)
+                                if parsed_net is not None:
+                                    self._log_diag(f"fetch_detail_via_tab ok(network) vid={vid}")
+                                    return parsed_net
+                    # 2. JS hook capture fallback
+                    ev = _call(
                         "Runtime.evaluate",
                         {
-                            "expression": """(() => {
-                              const v = document.querySelector('video');
-                              const src = v ? String(v.currentSrc || v.src || '') : '';
-                              if (src && src.startsWith('http')) return { src, poster: String(v.poster || '') };
-                              const srcEl = document.querySelector('video source');
-                              const s2 = srcEl ? String(srcEl.src || '') : '';
-                              if (s2 && s2.startsWith('http')) return { src: s2, poster: v ? String(v.poster || '') : '' };
-                              return null;
-                            })()""",
+                            "expression": "window.__ddCapturedDetail || null",
                             "returnByValue": True,
                         },
-                        2.5,
+                        2.0,
                     )
-                    dval = ((dom_ev or {}).get("result") or {}).get("value") if isinstance(dom_ev, dict) else None
-                    if isinstance(dval, dict) and dval.get("src"):
+                    val = ((ev or {}).get("result") or {}).get("value") if isinstance(ev, dict) else None
+                    if isinstance(val, dict):
+                        if val.get("ok") and isinstance(val.get("detail"), dict):
+                            norm = _normalize_aweme_item(val["detail"])
+                            if norm:
+                                self._log_diag(f"fetch_detail_via_tab ok(hook) vid={vid}")
+                                return norm
+                        if val.get("deleted") or val.get("risk"):
+                            return {
+                                "video_id": vid,
+                                "deleted": bool(val.get("deleted")),
+                                "risk": bool(val.get("risk")),
+                                "error": str(val.get("error") or ""),
+                            }
+                # 3. Last-resort DOM/SSR fallback: <video> src or RENDER_DATA
+                dom_ev = _call(
+                    "Runtime.evaluate",
+                    {
+                        "expression": """(() => {
+                          const v = document.querySelector('video');
+                          const src = v ? String(v.currentSrc || v.src || '') : '';
+                          if (src && src.startsWith('http')) return { kind: 'video', src, poster: String(v.poster || '') };
+                          const srcEl = document.querySelector('video source');
+                          const s2 = srcEl ? String(srcEl.src || '') : '';
+                          if (s2 && s2.startsWith('http')) return { kind: 'video', src: s2, poster: v ? String(v.poster || '') : '' };
+                          const rd = document.getElementById('RENDER_DATA');
+                          if (rd && rd.textContent) {
+                            try {
+                              const decoded = decodeURIComponent(rd.textContent);
+                              return { kind: 'render_data', text: decoded.slice(0, 500000) };
+                            } catch {}
+                          }
+                          return null;
+                        })()""",
+                        "returnByValue": True,
+                    },
+                    2.5,
+                )
+                dval = ((dom_ev or {}).get("result") or {}).get("value") if isinstance(dom_ev, dict) else None
+                if isinstance(dval, dict) and dval.get("kind") == "video" and dval.get("src"):
+                    self._log_diag(f"fetch_detail_via_tab ok(dom) vid={vid}")
+                    return {
+                        "video_id": vid,
+                        "aweme_type": 4,
+                        "kind": "video",
+                        "url": target_url,
+                        "title": "",
+                        "author": "",
+                        "author_id": "",
+                        "cover_url": str(dval.get("poster") or ""),
+                        "cover_urls": [str(dval["poster"])] if dval.get("poster") else [],
+                        "video_candidates": [{"format_id": "dy_dom", "height": 720, "url": str(dval["src"])}],
+                        "image_urls": [],
+                        "image_url_groups": [],
+                        "audio_url": "",
+                        "duration": 0,
+                        "digg_count": 0,
+                        "create_time": 0,
+                    }
+                if isinstance(dval, dict) and dval.get("kind") == "render_data" and dval.get("text"):
+                    m_url = re.search(r'"playAddr"\s*:\s*\[\s*\{\s*"src"\s*:\s*"(https?:[^"]+)"', dval["text"])
+                    if m_url:
+                        raw_u = m_url.group(1).replace("\\u002F", "/").replace("\\u0026", "&")
+                        if raw_u.startswith("//"):
+                            raw_u = "https:" + raw_u
+                        self._log_diag(f"fetch_detail_via_tab ok(render_data) vid={vid}")
                         return {
                             "video_id": vid,
                             "aweme_type": 4,
@@ -1332,9 +1440,9 @@ class DouyinCDPManager:
                             "title": "",
                             "author": "",
                             "author_id": "",
-                            "cover_url": str(dval.get("poster") or ""),
-                            "cover_urls": [str(dval["poster"])] if dval.get("poster") else [],
-                            "video_candidates": [{"format_id": "dy_dom", "height": 720, "url": str(dval["src"])}],
+                            "cover_url": "",
+                            "cover_urls": [],
+                            "video_candidates": [{"format_id": "dy_ssr", "height": 720, "url": raw_u}],
                             "image_urls": [],
                             "image_url_groups": [],
                             "audio_url": "",
@@ -1342,9 +1450,15 @@ class DouyinCDPManager:
                             "digg_count": 0,
                             "create_time": 0,
                         }
+                self._log_diag(f"fetch_detail_via_tab timeout vid={vid}")
         except Exception as e:
             self._log_diag(f"fetch_detail_via_tab err vid={vid}: {e}")
         finally:
+            if locked:
+                try:
+                    self._cdp_lock.release()
+                except Exception:
+                    pass
             if tab_id:
                 try:
                     with _LOCAL_OPENER.open(f"http://127.0.0.1:{port}/json/close/{tab_id}", timeout=2.0):

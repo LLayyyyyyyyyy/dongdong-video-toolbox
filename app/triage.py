@@ -1048,7 +1048,7 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
         return {"frames": [cover_proxy] if cover_proxy else [], "source": "cover" if cover_proxy else "none", "author": found_author}
 
     @router.get("/api/triage/preview-stream")
-    def get_triage_preview_stream(item_id: int) -> Dict[str, Any]:
+    def get_triage_preview_stream(item_id: int, refresh: int = 0) -> Dict[str, Any]:
         with db_lock, get_conn() as conn:
             row = conn.execute("SELECT * FROM triage_items WHERE id = ?", (item_id,)).fetchone()
         if not row:
@@ -1067,7 +1067,7 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
             except Exception:
                 meta = {}
 
-        if it.get("kind") == "note" and meta.get("image_urls"):
+        if it.get("kind") == "note" and meta.get("image_urls") and not refresh:
             return {
                 "kind": "note",
                 "images": [f"/api/triage/cover?url={urllib.parse.quote(u, safe='')}" for u in meta["image_urls"]],
@@ -1077,19 +1077,14 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
                 "url": it["url"],
             }
 
-        # Use cached candidate first for instant playback; skip unauthenticated fetch_douyin_detail probing
+        # Use cached candidate first for instant playback unless caller explicitly requested refresh
         stream_raw = ""
-        if meta.get("video_candidates"):
+        if not refresh and meta.get("video_candidates"):
             stream_raw = meta["video_candidates"][0].get("url") or ""
 
         live_err = ""
         if not stream_raw and it.get("video_id"):
-            live = request_live_douyin_detail(it["video_id"], timeout=10.0)
-            if (not live) or (not live.get("deleted") and not live.get("image_urls") and not live.get("video_candidates")):
-                time.sleep(1.2)
-                retry_live = request_live_douyin_detail(it["video_id"], timeout=10.0)
-                if retry_live:
-                    live = retry_live
+            live = request_live_douyin_detail(it["video_id"], timeout=11.0)
             if live:
                 if live.get("deleted"):
                     dead_reason = str(live.get("error") or "原作品已删除或设为私密")
