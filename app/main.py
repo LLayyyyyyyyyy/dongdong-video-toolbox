@@ -404,7 +404,7 @@ def load_settings() -> Dict[str, Any]:
         "sleep_interval": 1,
         "max_sleep_interval": 3,
         "concurrent_fragments": 4,
-        "batch_concurrency": 2,
+        "batch_concurrency": 4,
         "theme_bg_mode": "anime",
         "theme_bg_opacity": 0.88,
         "cleanup_delay_min": 3.0,
@@ -1828,7 +1828,7 @@ def run_batch_items_worker(
     settings = load_settings()
     out_dir = Path(settings.get("download_dir", str(DOWNLOAD_DIR)))
     out_dir.mkdir(parents=True, exist_ok=True)
-    concurrency = max(1, min(int(settings.get("batch_concurrency", 2)), 5))
+    concurrency = max(1, min(int(settings.get("batch_concurrency", 4)), 8))
     sleep_sec = max(0.0, float(settings.get("sleep_interval", 1)))
     cancel_event = cancel_flags[task_id]
 
@@ -1844,7 +1844,12 @@ def run_batch_items_worker(
         cancel_flags.pop(task_id, None)
         return
 
-    update_task(task_id, status="downloading")
+    # Pure Douyin CDN batch downloads don't need slow per-item sleeps
+    if all("douyin" in str(it.get("url") or "").lower() for it in pending[:20]):
+        concurrency = max(concurrency, 4)
+        sleep_sec = min(sleep_sec, 0.15)
+
+    update_task(task_id, status="downloading", speed=f"{concurrency} 并发极速模式")
 
     list_folder_cache = normalize_list_folder_name(list_name)
 
@@ -2004,7 +2009,7 @@ def run_batch_items_worker(
                         list_name=item_source,
                         cancel_check=cancel_event.is_set,
                         info_out=dy_info,
-                        detail_fetcher=request_live_douyin_detail,
+                        detail_fetcher=lambda vid: request_live_douyin_detail(vid, timeout=10.0),
                     )
                 except Exception as dy_err:
                     if canonical_dy and is_raw_direct_media_url(raw_url):
@@ -2507,7 +2512,7 @@ def health() -> Dict[str, Any]:
     return {
         "ok": True,
         "app_name": "东东视频下载工具箱",
-        "version": "2.9.2",
+        "version": "2.9.3",
         "ffmpeg": bool(get_ffmpeg_path()),
         "deno": bool(get_deno_path()),
         "auto_proxy": get_auto_proxy(),

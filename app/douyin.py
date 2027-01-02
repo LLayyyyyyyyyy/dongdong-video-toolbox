@@ -357,7 +357,7 @@ def _download_binary_direct(
         req_headers.update(headers)
     req = urllib.request.Request(stream_url, headers=req_headers)
     try:
-        with _open_resilient(req, timeout=20) as resp:
+        with _open_resilient(req, timeout=12) as resp:
             ctype = (resp.headers.get("Content-Type") or "").lower()
             if "text/html" in ctype or (expect_video and "image/" in ctype):
                 raise ValueError(f"返回内容类型异常: {ctype}")
@@ -371,11 +371,13 @@ def _download_binary_direct(
                     if cancel_check and cancel_check():
                         raise InterruptedError("用户取消了下载")
                     chunk = resp.read(256 * 1024)
+                    now = time.time()
                     if not chunk:
                         break
                     fp.write(chunk)
                     downloaded += len(chunk)
-                    now = time.time()
+                    if (now - start_t) > 120.0 and total > 0 and downloaded < total and (downloaded / max(now - start_t, 1.0)) < 32 * 1024:
+                        raise TimeoutError("下载速度过慢，切换备用地址重试")
                     if progress_cb and (now - last_ui >= 0.35 or (total and downloaded >= total)):
                         last_ui = now
                         elapsed = max(now - start_t, 0.1)
@@ -567,15 +569,6 @@ def download_douyin_video(
             "audio_url": pre_meta.get("audio_url"),
             "formats": pre_meta.get("video_candidates") or [],
         }
-        if not detail["author_id"]:
-            try:
-                enriched = fetch_douyin_detail(url)
-                if enriched.get("author_id"):
-                    detail["author_id"] = enriched["author_id"]
-                if detail["uploader"] == "未知作者" and enriched.get("uploader"):
-                    detail["uploader"] = enriched["uploader"]
-            except Exception:
-                pass
         try:
             saved = _attempt_download_from_detail(
                 detail, vid, out_dir, quality, format_id, list_name, progress_cb, cancel_check, prefer_desktop=True
