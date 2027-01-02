@@ -234,17 +234,23 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
         if max_duration and max_duration > 0:
             clauses.append("duration > 0 AND duration <= ?")
             params.append(int(max_duration))
+        eff_pub_sql = (
+            "CASE WHEN create_time > 0 THEN create_time "
+            "WHEN platform = 'Douyin' AND LENGTH(video_id) >= 18 AND video_id NOT GLOB '*[^0-9]*' "
+            "THEN (CAST(video_id AS INTEGER) / 4294967296) "
+            "ELSE 0 END"
+        )
         if date_from:
             try:
                 ts0 = int(datetime.strptime(date_from.strip(), "%Y-%m-%d").timestamp())
-                clauses.append("create_time >= ?")
+                clauses.append(f"({eff_pub_sql}) >= ?")
                 params.append(ts0)
             except Exception:
                 pass
         if date_to:
             try:
                 ts1 = int(datetime.strptime(date_to.strip(), "%Y-%m-%d").timestamp()) + 86399
-                clauses.append("create_time > 0 AND create_time <= ?")
+                clauses.append(f"({eff_pub_sql}) > 0 AND ({eff_pub_sql}) <= ?")
                 params.append(ts1)
             except Exception:
                 pass
@@ -473,11 +479,17 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
             date_from=date_from,
             date_to=date_to,
         )
+        eff_pub_sql = (
+            "CASE WHEN create_time > 0 THEN create_time "
+            "WHEN platform = 'Douyin' AND LENGTH(video_id) >= 18 AND video_id NOT GLOB '*[^0-9]*' "
+            "THEN (CAST(video_id AS INTEGER) / 4294967296) "
+            "ELSE 0 END"
+        )
         order_map = {
             "recent": "id ASC",
             "recently_updated": "COALESCE(updated_at, 0) DESC, id DESC",
-            "newest_pub": "create_time DESC, id ASC",
-            "oldest_pub": "CASE WHEN create_time > 0 THEN create_time ELSE 9999999999 END ASC, id ASC",
+            "newest_pub": f"({eff_pub_sql}) DESC, id DESC",
+            "oldest_pub": f"CASE WHEN ({eff_pub_sql}) > 0 THEN ({eff_pub_sql}) ELSE 9999999999 END ASC, id ASC",
             "shortest": "CASE WHEN duration > 0 THEN duration ELSE 999999 END ASC, id ASC",
             "most_liked": "digg_count DESC, id ASC",
         }
@@ -491,7 +503,7 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
             rows = conn.execute(
                 f"""
                 SELECT id, video_key, platform, video_id, url, title, tags, author, author_id,
-                       cover_url, duration, digg_count, create_time, kind, aweme_type,
+                       cover_url, duration, digg_count, ({eff_pub_sql}) AS create_time, kind, aweme_type,
                        source_kind, source_name, collects_id, decision, category,
                        download_status, cleanup_status, output_path, imported_at, updated_at,
                        synced_folder_name, synced_folder_at

@@ -1267,7 +1267,7 @@
     <div class="splash-card">
       <img class="splash-avatar" src="/static/assets/app_icon.png" alt="东东看板娘" />
       <div class="splash-title">东东视频下载工具箱</div>
-      <div class="splash-ver">v2.9.1 抖音收藏夹同步版</div>
+      <div class="splash-ver">v2.9.2 抖音收藏夹同步版</div>
       <div class="splash-bar"><div class="splash-bar-fill"></div></div>
       <div class="splash-tip">正在唤醒可爱小助手…（点击任意处跳过）</div>
     </div>
@@ -1282,7 +1282,7 @@
       <div class="brand">
         <img class="brand-icon" src="/static/assets/app_icon.png" alt="东东图标" />
         <div>
-          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.9.1 抖音收藏夹同步版</span></h1>
+          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.9.2 抖音收藏夹同步版</span></h1>
         </div>
       </div>
 
@@ -1409,7 +1409,7 @@
                 <button type="button" class="btn btn-soft btn-xs" data-kind="video" onclick="setKindFilter('video')">🎬 视频</button>
                 <button type="button" class="btn btn-soft btn-xs" data-kind="note" onclick="setKindFilter('note')">🖼️ 图文</button>
               </div>
-              <select id="f-sort" onchange="reloadTriageFromPage1()" style="padding:6px 8px;font-size:12px;">
+              <select id="f-sort" onchange="onSortChange()" style="padding:6px 8px;font-size:12px;">
                 <option value="recent">默认顺序</option>
                 <option value="recently_updated">最近整理（由近到远）</option>
                 <option value="newest_pub">最新发布</option>
@@ -2300,8 +2300,17 @@
       searchTimer = setTimeout(() => { reloadTriageFromPage1(); }, 250);
     }
 
+    function onSortChange() {
+      const el = $('f-sort');
+      const label = (el && el.options && el.selectedIndex >= 0) ? el.options[el.selectedIndex].text : '默认顺序';
+      triageState.focusedIndex = 0;
+      reloadTriageFromPage1();
+      toast(`🔄 已按「${label}」排序`, 'ok');
+    }
+
     function reloadTriageFromPage1() {
       triageState.page = 1;
+      triageState.focusedIndex = 0;
       loadTriageItems();
     }
 
