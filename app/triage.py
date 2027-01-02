@@ -2,7 +2,9 @@ import csv
 import io
 import json
 import mimetypes
+import os
 import re
+import sys
 import threading
 import time
 import urllib.error
@@ -780,6 +782,76 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
                     headers={"Cache-Control": "public, max-age=31536000, immutable"},
                 )
         raise HTTPException(status_code=404, detail="本地图片尚未缓存")
+
+    def _scan_cover_cache() -> Dict[str, Any]:
+        cdir = (DATA_DIR / "covers").resolve()
+        cdir.mkdir(parents=True, exist_ok=True)
+        files = 0
+        total_bytes = 0
+        for root, _, fnames in os.walk(cdir):
+            for fn in fnames:
+                fp = Path(root) / fn
+                try:
+                    if fp.is_file():
+                        files += 1
+                        total_bytes += fp.stat().st_size
+                except Exception:
+                    pass
+        return {
+            "path": str(cdir),
+            "file_count": files,
+            "size_bytes": total_bytes,
+            "size_mb": round(total_bytes / (1024 * 1024), 2),
+        }
+
+    @router.get("/api/triage/cover-cache/info")
+    def get_cover_cache_info() -> Dict[str, Any]:
+        return _scan_cover_cache()
+
+    @router.post("/api/triage/cover-cache/open")
+    def open_cover_cache_dir() -> Dict[str, Any]:
+        cdir = (DATA_DIR / "covers").resolve()
+        cdir.mkdir(parents=True, exist_ok=True)
+        try:
+            if os.name == "nt":
+                os.startfile(str(cdir))  # type: ignore[attr-defined]
+            elif sys.platform == "darwin":
+                import subprocess
+                subprocess.Popen(["open", str(cdir)])
+            else:
+                import subprocess
+                subprocess.Popen(["xdg-open", str(cdir)])
+            return {"ok": True, "path": str(cdir)}
+        except Exception as e:
+            return {"ok": False, "path": str(cdir), "error": str(e)}
+
+    @router.post("/api/triage/cover-cache/clear")
+    def clear_cover_cache_dir() -> Dict[str, Any]:
+        import shutil
+        cdir = (DATA_DIR / "covers").resolve()
+        before = _scan_cover_cache()
+        removed = 0
+        if cdir.is_dir():
+            for child in list(cdir.iterdir()):
+                try:
+                    if child.is_dir():
+                        shutil.rmtree(child, ignore_errors=True)
+                        removed += 1
+                    elif child.is_file():
+                        child.unlink(missing_ok=True)
+                        removed += 1
+                except Exception:
+                    pass
+        cdir.mkdir(parents=True, exist_ok=True)
+        after = _scan_cover_cache()
+        return {
+            "ok": True,
+            "removed_entries": removed,
+            "freed_mb": round(max(0.0, before["size_mb"] - after["size_mb"]), 2),
+            "path": str(cdir),
+            "file_count": after["file_count"],
+            "size_mb": after["size_mb"],
+        }
 
     @router.get("/api/triage/cover")
     def proxy_triage_cover(url: str) -> Response:

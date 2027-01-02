@@ -1267,7 +1267,7 @@
     <div class="splash-card">
       <img class="splash-avatar" src="/static/assets/app_icon.png" alt="东东看板娘" />
       <div class="splash-title">东东视频下载工具箱</div>
-      <div class="splash-ver">v2.9.0 抖音收藏夹同步版</div>
+      <div class="splash-ver">v2.9.1 抖音收藏夹同步版</div>
       <div class="splash-bar"><div class="splash-bar-fill"></div></div>
       <div class="splash-tip">正在唤醒可爱小助手…（点击任意处跳过）</div>
     </div>
@@ -1282,7 +1282,7 @@
       <div class="brand">
         <img class="brand-icon" src="/static/assets/app_icon.png" alt="东东图标" />
         <div>
-          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.9.0 抖音收藏夹同步版</span></h1>
+          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.9.1 抖音收藏夹同步版</span></h1>
         </div>
       </div>
 
@@ -1348,6 +1348,18 @@
             <div class="sidebar-section-title">📁 归档分类</div>
             <div id="cat-shelf" class="cat-shelf">
               <!-- dynamic chips -->
+            </div>
+          </div>
+
+          <div id="cover-cache-card" style="padding:9px 10px;border-radius:12px;background:#f8fafc;border:1px solid #e2e8f0;font-size:11px;display:flex;flex-direction:column;gap:5px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+              <span style="font-weight:700;color:#334155;">🖼 封面缓存</span>
+              <span id="cc-stats" style="color:#64748b;">读取中…</span>
+            </div>
+            <div id="cc-path" style="color:#64748b;word-break:break-all;font-size:10px;line-height:1.35;" title="本地封面缓存目录">data/covers</div>
+            <div style="display:flex;gap:5px;">
+              <button type="button" class="btn btn-soft btn-xs" style="flex:1;padding:3px 6px;font-size:11px;" onclick="openCoverCacheDir()">📂 打开目录</button>
+              <button type="button" class="btn btn-soft btn-xs" style="flex:1;padding:3px 6px;font-size:11px;color:#e11d48;" onclick="clearCoverCacheDir()">🧹 清空缓存</button>
             </div>
           </div>
 
@@ -2311,6 +2323,14 @@
 
     function setCategoryFilter(cat) {
       triageState.filterCategory = cat;
+      if (cat !== '' && triageState.filterDecision !== 'keep' && triageState.filterDecision !== 'downloaded') {
+        triageState.filterDecision = 'keep';
+        document.querySelectorAll('#triage-stats .stat-chip').forEach((el) => {
+          el.classList.toggle('active', el.dataset.dec === 'keep');
+        });
+        const sortEl = $('f-sort');
+        if (sortEl && sortEl.value === 'recent') sortEl.value = 'recently_updated';
+      }
       reloadTriageFromPage1();
     }
 
@@ -3512,6 +3532,38 @@
       try { await api('/api/triage/sync-folders/clear', { method: 'POST' }); pollFolderSyncStatus(); } catch (e) { toast(e.message, 'err'); }
     }
 
+    // ---------- Local Cover Cache Info / Open / Clear (v2.9.1) ----------
+    async function loadCoverCacheInfo() {
+      const statsEl = $('cc-stats');
+      const pathEl = $('cc-path');
+      if (!statsEl || !pathEl) return;
+      try {
+        const info = await api('/api/triage/cover-cache/info');
+        statsEl.textContent = `${info.file_count || 0} 个 · ${info.size_mb || 0} MB`;
+        pathEl.textContent = info.path || 'data/covers';
+        pathEl.title = info.path || 'data/covers';
+      } catch (_) {
+        statsEl.textContent = '未知';
+      }
+    }
+
+    async function openCoverCacheDir() {
+      try {
+        const res = await api('/api/triage/cover-cache/open', { method: 'POST' });
+        if (res.ok) toast(`📂 已打开缓存目录：${res.path}`, 'ok');
+        else toast(`打开目录失败：${res.error || res.path}`, 'err');
+      } catch (e) { toast(e.message, 'err'); }
+    }
+
+    async function clearCoverCacheDir() {
+      if (!confirm('确定清空本地封面缓存（data/covers）吗？\n放心：不会删除你的分类整理数据（tasks.db）和已下载视频（downloads）！')) return;
+      try {
+        const res = await api('/api/triage/cover-cache/clear', { method: 'POST' });
+        toast(`🧹 已清空封面缓存，释放 ${res.freed_mb || 0} MB`, 'ok');
+        loadCoverCacheInfo();
+      } catch (e) { toast(e.message, 'err'); }
+    }
+
     async function cleanupAllDeleted() {
       const delCount = (triageState.stats && triageState.stats.delete) || 0;
       if (!delCount) {
@@ -3940,6 +3992,8 @@
       await loadSettings();
       await refreshHealth();
       await loadTriageItems();
+      loadCoverCacheInfo();
+      pollFolderSyncStatus();
       await loadCleanupStatus();
       loadTasks();
       setInterval(() => {
@@ -3981,6 +4035,7 @@
           loadTriageItems(),
           loadCleanupStatus(),
           pollFolderSyncStatus(),
+          loadCoverCacheInfo(),
           loadTasks(),
         ]);
         toast('🔄 已完成整体刷新', 'ok');

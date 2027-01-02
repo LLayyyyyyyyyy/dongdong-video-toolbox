@@ -1258,7 +1258,7 @@ class DouyinCDPManager:
                     "error": str(raw.get("error") or ""),
                 }
         # Manual fetch() often returns empty body without a_bogus; load real video page in a temporary tab
-        tab_res = self.fetch_detail_via_tab(vid, timeout=max(6.0, min(timeout, 11.0)))
+        tab_res = self.fetch_detail_via_tab(vid, timeout=max(12.0, min(timeout, 15.0)))
         if tab_res is not None:
             return tab_res
         if isinstance(raw, dict):
@@ -1311,15 +1311,21 @@ class DouyinCDPManager:
                 self._log_diag(f"fetch_detail_via_tab lock busy vid={vid}")
                 return {"video_id": vid, "deleted": False, "risk": False, "error": "本地抖音引擎正忙（可能正在执行批量清理），请稍后重试"}
             detail_req_ids: List[str] = []
+            finished_req_ids: set = set()
             checked_req_ids: set = set()
             with _open_ws(ws_url, open_timeout=4.0, close_timeout=2.0, max_size=16 * 1024 * 1024) as ws:
                 def _handle_event(msg: Dict[str, Any]) -> None:
-                    if msg.get("method") == "Network.responseReceived":
-                        params = msg.get("params") or {}
+                    meth = msg.get("method")
+                    params = msg.get("params") or {}
+                    if meth == "Network.responseReceived":
                         r_url = str(((params.get("response") or {}).get("url") or "")).lower()
                         rid_ev = str(params.get("requestId") or "")
-                        if rid_ev and "/aweme/v1/web/aweme/detail" in r_url:
+                        if rid_ev and "/aweme/v1/web/aweme/detail" in r_url and rid_ev not in detail_req_ids:
                             detail_req_ids.append(rid_ev)
+                    elif meth == "Network.loadingFinished":
+                        rid_ev = str(params.get("requestId") or "")
+                        if rid_ev:
+                            finished_req_ids.add(rid_ev)
 
                 def _call(method: str, params: Optional[Dict[str, Any]] = None, wait_s: float = 3.0) -> Any:
                     self._msg_id += 1
@@ -1352,14 +1358,15 @@ class DouyinCDPManager:
                 while time.time() < deadline:
                     time.sleep(0.25)
                     _drain_events()
-                    # 1. Direct CDP Network response capture (works for fetch/XHR/json/ServiceWorker)
-                    while detail_req_ids:
-                        req_id_cap = detail_req_ids.pop(0)
+                    # 1. Direct CDP Network response capture (wait for loadingFinished before getResponseBody)
+                    for req_id_cap in list(detail_req_ids):
                         if req_id_cap in checked_req_ids:
                             continue
-                        checked_req_ids.add(req_id_cap)
+                        if req_id_cap not in finished_req_ids and (deadline - time.time()) > 1.2:
+                            continue
                         body_res = _call("Network.getResponseBody", {"requestId": req_id_cap}, 2.0)
                         if isinstance(body_res, dict) and body_res.get("body"):
+                            checked_req_ids.add(req_id_cap)
                             raw_body = body_res["body"]
                             if body_res.get("base64Encoded"):
                                 try:
@@ -1375,6 +1382,8 @@ class DouyinCDPManager:
                                 if parsed_net is not None:
                                     self._log_diag(f"fetch_detail_via_tab ok(network) vid={vid}")
                                     return parsed_net
+                        elif req_id_cap in finished_req_ids:
+                            checked_req_ids.add(req_id_cap)
                     # 2. JS hook capture fallback
                     ev = _call(
                         "Runtime.evaluate",
