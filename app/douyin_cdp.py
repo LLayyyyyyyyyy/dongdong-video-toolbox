@@ -320,6 +320,8 @@ _DOUYIN_HARVEST_JS = r"""
     if (s.includes("/aweme/v1/web/aweme/favorite")) return "favorite";
     if (s.includes("/aweme/v1/web/collects/video/list") || s.includes("/aweme/v1/web/aweme/listcollection")) return "collects";
     if (s.includes("/aweme/v1/web/collects/list")) return "collects_folders";
+    if (s.includes("/aweme/v1/web/collects/create")) return "action_collects_create";
+    if (s.includes("/aweme/v1/web/collects/video/move")) return "action_collects_move";
     if (s.includes("/aweme/v1/web/aweme/detail")) return "detail";
     if (s.includes("/aweme/v1/web/aweme/collect/")) return "action_collect";
     if (s.includes("/aweme/v1/web/commit/item/digg/")) return "action_digg";
@@ -1619,6 +1621,164 @@ class DouyinCDPManager:
         """
         res = self.eval_js(js, timeout=18.0)
         return res if isinstance(res, list) else []
+
+    def create_collects_folder(self, name: str) -> Dict[str, Any]:
+        """Reuse existing Douyin collection folder with the same name, or create a new one via logged-in CDP session."""
+        clean_name = re.sub(r'[\\/:*?"<>|\r\n\t]+', "", str(name or "")).strip()[:16]
+        if not clean_name:
+            clean_name = "整理归档"
+
+        # 1) Reuse existing folder if same name already exists
+        existing = self.list_collects_folders()
+        for f in existing:
+            if str(f.get("name") or "").strip() == clean_name and f.get("collects_id"):
+                return {"ok": True, "collects_id": str(f["collects_id"]), "name": clean_name, "created": False}
+
+        # 2) Create new folder via Douyin web API with CSRF retry
+        js = f"""
+        (async () => {{
+          {_DOUYIN_COMMON_JS}
+          const tplH = (window.__ddTemplates && window.__ddTemplates["action_collects_create"] && window.__ddTemplates["action_collects_create"].headers) || {{}};
+          const sendOnce = async (forceCsrf) => {{
+            const url = __ddBuildUrl("/aweme/v1/web/collects/create/", {{}}, "action_collects_create");
+            const tok = await __ddGetCsrf(url, forceCsrf);
+            const hdrs = {{
+              "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
+              "accept": "application/json, text/plain, */*",
+              ...(window.__ddExtraHeaders || {{}}),
+              ...tplH,
+            }};
+            if (tok) hdrs["x-secsdk-csrf-token"] = tok;
+            const body = new URLSearchParams({{ collects_name: {json.dumps(clean_name)} }}).toString();
+            const r = await fetch(url, {{ method: "POST", credentials: "include", headers: hdrs, body }});
+            const txt = await r.text();
+            let j = null;
+            try {{ j = __ddParseBig(txt); }} catch {{}}
+            return {{ status: r.status, ok: r.ok, json: j, text: txt }};
+          }};
+          let res = await sendOnce(false);
+          if ((res.status === 403) || (res.json && Number(res.json.status_code) === 8)) {{
+            res = await sendOnce(true);
+          }}
+          if (res.status === 403 || res.status === 429) {{
+            return {{ ok: false, paused: true, error: "HTTP " + res.status + " 风控/限流" }};
+          }}
+          const j = res.json || null;
+          if (j) {{
+            const sc = Number(j.status_code);
+            if ([8, 2154, 10000, 3002060, 2096].includes(sc)) {{
+              return {{ ok: false, paused: true, error: "抖音登录态失效或触发风控 (code=" + sc + ")" }};
+            }}
+            if (sc === 0) {{
+              const cid = String(
+                j.collects_id_str || j.collects_id ||
+                (j.collects_info && (j.collects_info.collects_id_str || j.collects_info.collects_id)) ||
+                ""
+              );
+              return {{ ok: true, collects_id: cid, name: {json.dumps(clean_name)}, created: true }};
+            }}
+            return {{ ok: false, paused: false, error: "创建收藏夹失败 (code=" + sc + " " + (j.status_msg || "") + ")" }};
+          }}
+          return {{ ok: false, paused: false, error: "创建收藏夹接口返回为空 (" + res.status + ")" }};
+        }})()
+        """
+        res = self.eval_js(js, timeout=20.0)
+        if not isinstance(res, dict):
+            return {"ok": False, "paused": False, "error": "本地窗口无响应"}
+        if res.get("ok") and not res.get("collects_id"):
+            # Re-fetch folders to pick up the newly created collects_id
+            for f in self.list_collects_folders():
+                if str(f.get("name") or "").strip() == clean_name and f.get("collects_id"):
+                    res["collects_id"] = str(f["collects_id"])
+                    break
+        if res.get("ok") and not res.get("collects_id"):
+            return {"ok": False, "paused": False, "error": "已提交创建但未查到收藏夹 ID，请稍后刷新重试"}
+        return res
+
+    def add_video_to_collects_folder(self, video_id: str, aweme_type: int, collects_id: str) -> Dict[str, Any]:
+        """Collect a video (without touching likes) and add/move it into a specific Douyin collection folder."""
+        vid = str(video_id or "").strip()
+        cid = str(collects_id or "").strip()
+        if not vid or not cid:
+            return {"ok": False, "paused": False, "error": "缺少作品 ID 或收藏夹 ID"}
+        js = f"""
+        (async () => {{
+          {_DOUYIN_COMMON_JS}
+          const postRetry = async (url, body, kind) => {{
+            const tplH = (kind && window.__ddTemplates && window.__ddTemplates[kind] && window.__ddTemplates[kind].headers) || {{}};
+            const sendOnce = async (forceCsrf) => {{
+              const tok = await __ddGetCsrf(url, forceCsrf);
+              const hdrs = {{
+                "content-type": "application/x-www-form-urlencoded; charset=UTF-8",
+                "accept": "application/json, text/plain, */*",
+                ...(window.__ddExtraHeaders || {{}}),
+                ...tplH,
+              }};
+              if (tok) hdrs["x-secsdk-csrf-token"] = tok;
+              const r = await fetch(url, {{ method: "POST", credentials: "include", headers: hdrs, body }});
+              const txt = await r.text();
+              let j = null;
+              try {{ j = __ddParseBig(txt); }} catch {{}}
+              return {{ status: r.status, ok: r.ok, json: j, text: txt }};
+            }};
+            let res = await sendOnce(false);
+            if ((res.status === 403) || (res.json && Number(res.json.status_code) === 8)) {{
+              res = await sendOnce(true);
+            }}
+            return res;
+          }};
+          const isRisk = (res) => {{
+            if (res.status === 403 || res.status === 429) return "HTTP " + res.status + " 风控/限流";
+            if (res.json) {{
+              const sc = Number(res.json.status_code);
+              if (sc === 8) return "抖音登录态失效或令牌过期 (code=8)";
+              if ([2154, 10000, 3002060, 2096].includes(sc)) return "抖音风控异常 (code=" + sc + ")";
+              if (res.json.verify_data || res.json.vc_type) return "触发抖音安全验证";
+            }}
+            return "";
+          }};
+
+          // Step 1: Ensure item is collected (does NOT touch likes/digg)
+          const cUrl = __ddBuildUrl("/aweme/v1/web/aweme/collect/", {{}}, "action_collect");
+          const cBody = new URLSearchParams({{
+            aweme_id: {json.dumps(vid)},
+            aweme_type: {json.dumps(str(aweme_type or 0))},
+            action: "1",
+          }}).toString();
+          const cRes = await postRetry(cUrl, cBody, "action_collect");
+          const cRisk = isRisk(cRes);
+          if (cRisk) return {{ ok: false, paused: true, error: cRisk }};
+          if (cRes.json && Number(cRes.json.status_code) !== 0) {{
+            // Ignore "already collected" style messages and still try moving into folder
+            const msg = String(cRes.json.status_msg || "");
+            if (!/已收藏|重复|already/i.test(msg)) {{
+              return {{ ok: false, paused: false, error: "收藏失败 (code=" + cRes.json.status_code + " " + msg + ")" }};
+            }}
+          }}
+
+          await new Promise((r) => setTimeout(r, 350 + Math.floor(Math.random() * 250)));
+
+          // Step 2: Add/move video into target collection folder
+          const mUrl = __ddBuildUrl("/aweme/v1/web/collects/video/move/", {{}}, "action_collects_move");
+          const mBody = new URLSearchParams({{
+            aweme_ids: {json.dumps(vid)},
+            to_collects_id: {json.dumps(cid)},
+            collects_id: {json.dumps(cid)},
+            action: "1",
+          }}).toString();
+          const mRes = await postRetry(mUrl, mBody, "action_collects_move");
+          const mRisk = isRisk(mRes);
+          if (mRisk) return {{ ok: false, paused: true, error: mRisk }};
+          if (mRes.ok && mRes.json && Number(mRes.json.status_code) === 0) {{
+            return {{ ok: true, paused: false, error: "" }};
+          }}
+          const mCode = mRes.json ? mRes.json.status_code : mRes.status;
+          const mMsg = (mRes.json && mRes.json.status_msg) ? mRes.json.status_msg : "";
+          return {{ ok: false, paused: false, error: "加入收藏夹失败 (" + mCode + (mMsg ? " " + mMsg : "") + ")" }};
+        }})()
+        """
+        res = self.eval_js(js, timeout=22.0)
+        return res if isinstance(res, dict) else {"ok": False, "paused": False, "error": "本地窗口无响应"}
 
     def fetch_list_page(self, mode: str, collects_id: str = "", cursor: str = "0") -> Dict[str, Any]:
         is_collects = (mode == "collects")

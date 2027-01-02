@@ -589,6 +589,31 @@ def init_db() -> None:
         conn.execute("CREATE INDEX IF NOT EXISTS idx_triage_vid ON triage_items(video_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_triage_src ON triage_items(source_name)")
 
+        # Non-destructive migration for Douyin folder sync tracking
+        existing_cols = {r[1] for r in conn.execute("PRAGMA table_info(triage_items)").fetchall()}
+        if "synced_folder_name" not in existing_cols:
+            conn.execute("ALTER TABLE triage_items ADD COLUMN synced_folder_name TEXT DEFAULT ''")
+        if "synced_folder_at" not in existing_cols:
+            conn.execute("ALTER TABLE triage_items ADD COLUMN synced_folder_at REAL DEFAULT 0")
+
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS folder_sync_queue (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                triage_item_id INTEGER DEFAULT 0,
+                video_id TEXT NOT NULL,
+                aweme_type INTEGER DEFAULT 0,
+                folder_name TEXT NOT NULL,
+                collects_id TEXT DEFAULT '',
+                status TEXT DEFAULT 'pending',
+                error TEXT DEFAULT '',
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL
+            )
+            """
+        )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_folder_sync_status ON folder_sync_queue(status, folder_name)")
+
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS triage_categories (
@@ -2482,7 +2507,7 @@ def health() -> Dict[str, Any]:
     return {
         "ok": True,
         "app_name": "东东视频下载工具箱",
-        "version": "2.8.8",
+        "version": "2.9.0",
         "ffmpeg": bool(get_ffmpeg_path()),
         "deno": bool(get_deno_path()),
         "auto_proxy": get_auto_proxy(),
@@ -3762,6 +3787,271 @@ def resume_cleanup() -> Dict[str, Any]:
         conn.commit()
     _ensure_cdp_cleanup_worker()
     return {"paused": False, "resumed_count": count}
+
+
+# ---------- Sync Local Categories to Douyin Collection Folders (v2.9.0) ----------
+folder_sync_state: Dict[str, Any] = {
+    "paused": False,
+    "reason": "",
+    "current_folder": "",
+    "current_video": "",
+}
+_folder_sync_lock = threading.Lock()
+_folder_sync_thread: Optional[threading.Thread] = None
+_folder_sync_folder_cache: Dict[str, str] = {}
+
+
+def sanitize_douyin_folder_name(name: str) -> str:
+    clean = re.sub(r'[\\/:*?"<>|\r\n\t]+', "", str(name or "")).strip()
+    return clean[:16] if clean else "整理归档"
+
+
+def _folder_sync_loop() -> None:
+    import random
+    consecutive_risk = 0
+    while True:
+        try:
+            if folder_sync_state.get("paused"):
+                time.sleep(1.0)
+                continue
+            with db_lock, get_conn() as conn:
+                row = conn.execute(
+                    "SELECT * FROM folder_sync_queue WHERE status = 'pending' ORDER BY folder_name ASC, id ASC LIMIT 1"
+                ).fetchone()
+            if not row:
+                folder_sync_state["current_folder"] = ""
+                folder_sync_state["current_video"] = ""
+                time.sleep(1.2)
+                continue
+            item = dict(row)
+            qid = int(item["id"])
+            vid = str(item["video_id"] or "")
+            aw_type = int(item.get("aweme_type") or 0)
+            fname = sanitize_douyin_folder_name(item.get("folder_name") or "")
+            folder_sync_state["current_folder"] = fname
+            folder_sync_state["current_video"] = vid
+
+            # Ensure background CDP browser is ready
+            if not douyin_cdp.is_ready():
+                if douyin_cdp.has_saved_profile() and douyin_cdp.is_available():
+                    try:
+                        douyin_cdp.ensure_background_ready()
+                    except Exception:
+                        pass
+                if not douyin_cdp.is_ready():
+                    time.sleep(3.0)
+                    continue
+
+            # Resolve or create Douyin collection folder (cached per folder name)
+            cid = str(item.get("collects_id") or "").strip() or _folder_sync_folder_cache.get(fname, "")
+            if not cid:
+                fres = douyin_cdp.create_collects_folder(fname)
+                if fres.get("paused"):
+                    consecutive_risk += 1
+                    err_msg = str(fres.get("error") or "触发风控/登录态异常")
+                    if consecutive_risk >= 3:
+                        folder_sync_state["paused"] = True
+                        folder_sync_state["reason"] = err_msg
+                        with db_lock, get_conn() as conn:
+                            conn.execute(
+                                "UPDATE folder_sync_queue SET status = 'paused', error = ?, updated_at = ? WHERE id = ?",
+                                (err_msg, time.time(), qid),
+                            )
+                            conn.commit()
+                    time.sleep(2.5)
+                    continue
+                if not fres.get("ok") or not fres.get("collects_id"):
+                    consecutive_risk = 0
+                    err_msg = str(fres.get("error") or "创建抖音收藏夹失败")
+                    with db_lock, get_conn() as conn:
+                        conn.execute(
+                            "UPDATE folder_sync_queue SET status = 'failed', error = ?, updated_at = ? WHERE id = ?",
+                            (err_msg, time.time(), qid),
+                        )
+                        conn.commit()
+                    time.sleep(1.5)
+                    continue
+                cid = str(fres["collects_id"])
+                _folder_sync_folder_cache[fname] = cid
+
+            # Add video to target Douyin collection folder (without touching likes)
+            ares = douyin_cdp.add_video_to_collects_folder(vid, aw_type, cid)
+            now_ts = time.time()
+            if ares.get("paused"):
+                consecutive_risk += 1
+                err_msg = str(ares.get("error") or "触发风控/限流")
+                if consecutive_risk >= 3:
+                    folder_sync_state["paused"] = True
+                    folder_sync_state["reason"] = err_msg
+                    with db_lock, get_conn() as conn:
+                        conn.execute(
+                            "UPDATE folder_sync_queue SET status = 'paused', collects_id = ?, error = ?, updated_at = ? WHERE id = ?",
+                            (cid, err_msg, now_ts, qid),
+                        )
+                        conn.commit()
+                time.sleep(2.5)
+                continue
+
+            consecutive_risk = 0
+            if ares.get("ok"):
+                with db_lock, get_conn() as conn:
+                    conn.execute(
+                        "UPDATE folder_sync_queue SET status = 'done', collects_id = ?, error = '', updated_at = ? WHERE id = ?",
+                        (cid, now_ts, qid),
+                    )
+                    conn.execute(
+                        "UPDATE triage_items SET synced_folder_name = ?, synced_folder_at = ?, updated_at = ? WHERE video_id = ?",
+                        (fname, now_ts, now_ts, vid),
+                    )
+                    conn.commit()
+            else:
+                err_msg = str(ares.get("error") or "加入收藏夹失败")
+                with db_lock, get_conn() as conn:
+                    conn.execute(
+                        "UPDATE folder_sync_queue SET status = 'failed', collects_id = ?, error = ?, updated_at = ? WHERE id = ?",
+                        (cid, err_msg, now_ts, qid),
+                    )
+                    conn.commit()
+
+            # Gentle random pacing (1.5 ~ 3.0s) to avoid triggering Douyin rate limits
+            time.sleep(random.uniform(1.5, 3.0))
+        except Exception as exc:
+            time.sleep(2.0)
+
+
+def _ensure_folder_sync_worker() -> None:
+    global _folder_sync_thread
+    with _folder_sync_lock:
+        if _folder_sync_thread is not None and _folder_sync_thread.is_alive():
+            return
+        _folder_sync_thread = threading.Thread(target=_folder_sync_loop, daemon=True, name="folder-sync-worker")
+        _folder_sync_thread.start()
+
+
+class FolderSyncStartRequest(BaseModel):
+    category: str = ""
+
+
+@app.post("/api/triage/sync-folders/start")
+def start_folder_sync(req: FolderSyncStartRequest) -> Dict[str, Any]:
+    target_cat = (req.category or "").strip()
+    now_ts = time.time()
+    queued = 0
+    skipped_dead = 0
+    skipped_synced = 0
+    with db_lock, get_conn() as conn:
+        if target_cat:
+            rows = conn.execute(
+                "SELECT id, video_id, aweme_type, category, download_status, synced_folder_name FROM triage_items WHERE decision = 'keep' AND category = ? ORDER BY id ASC",
+                (target_cat,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT id, video_id, aweme_type, category, download_status, synced_folder_name FROM triage_items WHERE decision = 'keep' AND category != '' ORDER BY category ASC, id ASC"
+            ).fetchall()
+
+        existing_pending = {
+            (str(r[0]), str(r[1]))
+            for r in conn.execute("SELECT video_id, folder_name FROM folder_sync_queue WHERE status = 'pending'").fetchall()
+        }
+        for r in rows:
+            vid = str(r["video_id"] or "").strip()
+            if not vid:
+                continue
+            fname = sanitize_douyin_folder_name(r["category"])
+            if r["download_status"] == "deleted_or_private":
+                skipped_dead += 1
+                conn.execute(
+                    "INSERT INTO folder_sync_queue (triage_item_id, video_id, aweme_type, folder_name, status, error, created_at, updated_at) VALUES (?, ?, ?, ?, 'skipped', '原作品已失效或设为私密', ?, ?)",
+                    (int(r["id"]), vid, int(r["aweme_type"] or 0), fname, now_ts, now_ts),
+                )
+                continue
+            if str(r["synced_folder_name"] or "").strip() == fname:
+                skipped_synced += 1
+                continue
+            if (vid, fname) in existing_pending:
+                continue
+            existing_pending.add((vid, fname))
+            conn.execute(
+                "INSERT INTO folder_sync_queue (triage_item_id, video_id, aweme_type, folder_name, status, error, created_at, updated_at) VALUES (?, ?, ?, ?, 'pending', '', ?, ?)",
+                (int(r["id"]), vid, int(r["aweme_type"] or 0), fname, now_ts, now_ts),
+            )
+            queued += 1
+        conn.commit()
+    folder_sync_state["paused"] = False
+    folder_sync_state["reason"] = ""
+    _folder_sync_folder_cache.clear()
+    if queued > 0:
+        _ensure_folder_sync_worker()
+    return {
+        "ok": True,
+        "queued": queued,
+        "skipped_dead": skipped_dead,
+        "skipped_synced": skipped_synced,
+        "category": target_cat,
+    }
+
+
+@app.get("/api/triage/sync-folders/status")
+def get_folder_sync_status() -> Dict[str, Any]:
+    with db_lock, get_conn() as conn:
+        rows = conn.execute("SELECT status, COUNT(*) as cnt FROM folder_sync_queue GROUP BY status").fetchall()
+        counts = {r["status"]: r["cnt"] for r in rows}
+        err_row = conn.execute(
+            "SELECT error FROM folder_sync_queue WHERE error != '' ORDER BY updated_at DESC LIMIT 1"
+        ).fetchone()
+    pending = int(counts.get("pending", 0))
+    done = int(counts.get("done", 0))
+    failed = int(counts.get("failed", 0))
+    skipped = int(counts.get("skipped", 0))
+    paused_cnt = int(counts.get("paused", 0))
+    total = pending + done + failed + skipped + paused_cnt
+    return {
+        "paused": bool(folder_sync_state.get("paused")),
+        "reason": str(folder_sync_state.get("reason") or ""),
+        "running": bool(pending > 0 and not folder_sync_state.get("paused")),
+        "pending": pending,
+        "done": done,
+        "failed": failed,
+        "skipped": skipped,
+        "paused_count": paused_cnt,
+        "total": total,
+        "current_folder": str(folder_sync_state.get("current_folder") or ""),
+        "current_video": str(folder_sync_state.get("current_video") or ""),
+        "last_error": str(err_row["error"] if err_row else ""),
+    }
+
+
+@app.post("/api/triage/sync-folders/pause")
+def pause_folder_sync() -> Dict[str, Any]:
+    folder_sync_state["paused"] = True
+    folder_sync_state["reason"] = "已手动暂停同步"
+    return {"paused": True}
+
+
+@app.post("/api/triage/sync-folders/resume")
+def resume_folder_sync() -> Dict[str, Any]:
+    folder_sync_state["paused"] = False
+    folder_sync_state["reason"] = ""
+    with db_lock, get_conn() as conn:
+        cur = conn.execute(
+            "UPDATE folder_sync_queue SET status = 'pending', error = '' WHERE status IN ('paused', 'failed')"
+        )
+        resumed = cur.rowcount
+        conn.commit()
+    _ensure_folder_sync_worker()
+    return {"paused": False, "resumed_count": resumed}
+
+
+@app.post("/api/triage/sync-folders/clear")
+def clear_folder_sync() -> Dict[str, Any]:
+    folder_sync_state["paused"] = False
+    folder_sync_state["reason"] = ""
+    with db_lock, get_conn() as conn:
+        conn.execute("DELETE FROM folder_sync_queue")
+        conn.commit()
+    return {"ok": True}
+
 
 
 @app.post("/api/cleanup/verify-sample")

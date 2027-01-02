@@ -1267,7 +1267,7 @@
     <div class="splash-card">
       <img class="splash-avatar" src="/static/assets/app_icon.png" alt="东东看板娘" />
       <div class="splash-title">东东视频下载工具箱</div>
-      <div class="splash-ver">v2.8.8 极速交互版</div>
+      <div class="splash-ver">v2.9.0 抖音收藏夹同步版</div>
       <div class="splash-bar"><div class="splash-bar-fill"></div></div>
       <div class="splash-tip">正在唤醒可爱小助手…（点击任意处跳过）</div>
     </div>
@@ -1282,7 +1282,7 @@
       <div class="brand">
         <img class="brand-icon" src="/static/assets/app_icon.png" alt="东东图标" />
         <div>
-          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.8.8 极速交互版</span></h1>
+          <h1>东东视频下载工具箱 <span style="font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(255,95,158,0.14);color:#d93878;vertical-align:middle;margin-left:6px;">v2.9.0 抖音收藏夹同步版</span></h1>
         </div>
       </div>
 
@@ -1410,8 +1410,23 @@
                 <button type="button" class="btn btn-soft btn-xs" data-density="normal" onclick="setCardDensity('normal')">标准</button>
                 <button type="button" class="btn btn-soft btn-xs" data-density="compact" onclick="setCardDensity('compact')">紧凑</button>
               </div>
+              <button id="btn-sync-folders-all" class="btn btn-soft btn-xs" onclick="startFolderSync('')" title="在抖音上自动建立同名收藏夹并把已分类「有用」视频加进去（不动原喜欢）">☁️ 同步抖音收藏夹</button>
               <button id="btn-clean-all-delete" class="btn btn-danger btn-xs" onclick="cleanupAllDeleted()" title="直接把所有标记为「没用」的视频全部入队清理">🗑 清理没用 (<span id="delete-btn-count">0</span>)</button>
               <button class="btn btn-pink btn-sm" onclick="openExecuteModal()">🚀 一键开始执行</button>
+            </div>
+            <div id="folder-sync-bar" style="display:none;margin-top:8px;padding:10px 12px;border-radius:12px;background:#f0f9ff;border:1px solid #bae6fd;font-size:12px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+                <span id="fs-text" style="font-weight:700;color:#0369a1;">☁️ 准备同步分类到抖音收藏夹…</span>
+                <div style="display:flex;gap:6px;align-items:center;">
+                  <button id="fs-btn-pause" type="button" class="btn btn-soft btn-xs" onclick="pauseFolderSync()">⏸ 暂停</button>
+                  <button id="fs-btn-resume" type="button" class="btn btn-pink btn-xs" style="display:none;" onclick="resumeFolderSync()">▶ 继续/重试</button>
+                  <button type="button" class="btn btn-soft btn-xs" onclick="clearFolderSync()">关闭</button>
+                </div>
+              </div>
+              <div style="height:6px;border-radius:999px;background:#e0f2fe;overflow:hidden;margin-top:7px;">
+                <div id="fs-progress-fill" style="height:100%;width:0%;background:linear-gradient(90deg,#38bdf8,#0284c7);transition:width .25s ease;"></div>
+              </div>
+              <div id="fs-err" style="display:none;color:#be123c;margin-top:6px;font-size:11px;"></div>
             </div>
 
             <div class="triage-slim-row" style="justify-content:space-between;">
@@ -1730,6 +1745,12 @@
           <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;cursor:pointer;">
             <input id="ex-clean-dead" type="checkbox" checked style="width:auto;" />
             ⚠️ 同时清理已失效/被原博主删除的作品
+          </label>
+        </div>
+        <div class="field-block">
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;cursor:pointer;">
+            <input id="ex-sync-folders" type="checkbox" style="width:auto;" />
+            ☁️ 同时将已分类「有用」作品同步到抖音同名收藏夹（不取消原喜欢）
           </label>
         </div>
 
@@ -2384,7 +2405,7 @@
       triageState.categories.forEach((c) => {
         const cnt = counts[c] || 0;
         const activeCls = curCat === c ? 'active' : '';
-        html += `<span class="cat-chip ${activeCls}" data-cat="${esc(c)}" onclick="setCategoryFilter(this.dataset.cat)">${esc(c)} (${cnt}) <span class="cat-del" title="删除此分类" onclick="event.stopPropagation(); deleteCategory(this.parentElement.dataset.cat)">×</span></span>`;
+        html += `<span class="cat-chip ${activeCls}" data-cat="${esc(c)}" onclick="setCategoryFilter(this.dataset.cat)">${esc(c)} (${cnt}) <span class="cat-sync" title="同步「${esc(c)}」到抖音同名收藏夹" style="cursor:pointer;color:#0284c7;font-weight:700;margin-left:3px;" onclick="event.stopPropagation(); startFolderSync(this.parentElement.dataset.cat)">↗</span><span class="cat-del" title="删除此分类" onclick="event.stopPropagation(); deleteCategory(this.parentElement.dataset.cat)">×</span></span>`;
       });
       html += `<button class="btn btn-soft btn-xs" onclick="createCategoryPrompt()">+ 新建分类</button>`;
       shelf.innerHTML = html;
@@ -2546,7 +2567,10 @@
                     const undoHtml = it.cleanup_status !== 'done'
                       ? `<button type="button" class="mini-badge" style="border:1px solid #cbd5e1;background:#fff;color:#475569;cursor:pointer;" onclick="event.stopPropagation(); quickMarkSingle(${it.id}, 'pending')" title="撤回并放回「待决定」">↩️ 撤回待定</button>`
                       : '';
-                    return tsHtml + undoHtml;
+                    const syncHtml = it.synced_folder_name
+                      ? `<span class="mini-badge" style="background:#e0f2fe;color:#0369a1;" title="已同步到抖音收藏夹「${esc(it.synced_folder_name)}」">☁️ 已同步</span>`
+                      : '';
+                    return syncHtml + tsHtml + undoHtml;
                   })()}
                 </div>
               </div>
@@ -3406,12 +3430,86 @@
             quality: $('ex-quality').value || 'best',
           }),
         });
+        if ($('ex-sync-folders') && $('ex-sync-folders').checked) {
+          startFolderSync('');
+        }
         closeModal('execute-modal');
         toast(`🚀 已下发：下载 ${res.download_count} 条，清理队列新增 ${res.cleanup_queued} 条`, 'ok');
         loadCleanupStatus();
         loadTasks();
         if (res.download_count > 0) switchTab('tasks');
       } catch (e) { toast(e.message, 'err'); }
+    }
+
+    // ---------- Sync Local Categories to Douyin Collection Folders (v2.9.0) ----------
+    let _folderSyncTimer = null;
+    async function startFolderSync(catName = '') {
+      try {
+        const res = await api('/api/triage/sync-folders/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ category: catName || '' }),
+        });
+        const label = catName ? `「${catName}」` : '全部已分类「有用」作品';
+        if (res.queued > 0) {
+          toast(`☁️ 已加入同步队列 ${res.queued} 条（${label}，跳过失效 ${res.skipped_dead} 条、已同步 ${res.skipped_synced} 条）`, 'ok');
+        } else {
+          toast(`没有新增需同步到抖音的作品（跳过失效 ${res.skipped_dead} 条、已同步 ${res.skipped_synced} 条）`, 'info');
+        }
+        await pollFolderSyncStatus();
+      } catch (e) {
+        toast(`启动同步失败：${e.message}`, 'err');
+      }
+    }
+
+    async function pollFolderSyncStatus() {
+      const bar = $('folder-sync-bar');
+      if (!bar) return;
+      try {
+        const st = await api('/api/triage/sync-folders/status');
+        if (!st || !st.total) {
+          bar.style.display = 'none';
+          if (_folderSyncTimer) { clearTimeout(_folderSyncTimer); _folderSyncTimer = null; }
+          return;
+        }
+        bar.style.display = 'block';
+        const finished = (st.done || 0) + (st.failed || 0) + (st.skipped || 0);
+        const pct = st.total > 0 ? Math.min(100, Math.round((finished / st.total) * 100)) : 0;
+        if ($('fs-progress-fill')) $('fs-progress-fill').style.width = `${pct}%`;
+        const curHint = st.current_folder && st.running ? ` · 当前：「${st.current_folder}」` : '';
+        const statePrefix = st.paused ? '⏸ 已暂停' : (st.running ? '☁️ 正在同步到抖音收藏夹' : '✅ 抖音收藏夹同步完成');
+        if ($('fs-text')) {
+          $('fs-text').textContent = `${statePrefix}：${st.done} / ${st.total}（待同步 ${st.pending} · 跳过失效 ${st.skipped} · 失败 ${st.failed}）${curHint}`;
+        }
+        if ($('fs-btn-pause')) $('fs-btn-pause').style.display = st.running ? 'inline-flex' : 'none';
+        if ($('fs-btn-resume')) $('fs-btn-resume').style.display = (st.paused || st.failed > 0 || st.paused_count > 0) ? 'inline-flex' : 'none';
+        const errEl = $('fs-err');
+        if (errEl) {
+          const msg = st.reason || st.last_error || '';
+          if (msg && (st.paused || st.failed > 0)) {
+            errEl.style.display = 'block';
+            errEl.textContent = `最近提示：${msg}`;
+          } else {
+            errEl.style.display = 'none';
+          }
+        }
+        if (_folderSyncTimer) clearTimeout(_folderSyncTimer);
+        if (st.running) {
+          _folderSyncTimer = setTimeout(pollFolderSyncStatus, 2000);
+        } else {
+          _folderSyncTimer = null;
+        }
+      } catch (_) {}
+    }
+
+    async function pauseFolderSync() {
+      try { await api('/api/triage/sync-folders/pause', { method: 'POST' }); pollFolderSyncStatus(); } catch (e) { toast(e.message, 'err'); }
+    }
+    async function resumeFolderSync() {
+      try { await api('/api/triage/sync-folders/resume', { method: 'POST' }); toast('▶ 已继续/重试同步到抖音收藏夹', 'ok'); pollFolderSyncStatus(); } catch (e) { toast(e.message, 'err'); }
+    }
+    async function clearFolderSync() {
+      try { await api('/api/triage/sync-folders/clear', { method: 'POST' }); pollFolderSyncStatus(); } catch (e) { toast(e.message, 'err'); }
     }
 
     async function cleanupAllDeleted() {
@@ -3882,6 +3980,7 @@
           refreshHealth(),
           loadTriageItems(),
           loadCleanupStatus(),
+          pollFolderSyncStatus(),
           loadTasks(),
         ]);
         toast('🔄 已完成整体刷新', 'ok');

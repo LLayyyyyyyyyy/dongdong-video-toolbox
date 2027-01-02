@@ -491,7 +491,8 @@ def build_triage_router(deps: Dict[str, Any]) -> APIRouter:
                 SELECT id, video_key, platform, video_id, url, title, tags, author, author_id,
                        cover_url, duration, digg_count, create_time, kind, aweme_type,
                        source_kind, source_name, collects_id, decision, category,
-                       download_status, cleanup_status, output_path, imported_at, updated_at
+                       download_status, cleanup_status, output_path, imported_at, updated_at,
+                       synced_folder_name, synced_folder_at
                 FROM triage_items
                 WHERE {where_sql}
                 ORDER BY {order_sql}
